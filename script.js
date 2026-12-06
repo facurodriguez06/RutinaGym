@@ -6195,7 +6195,7 @@ function renderContent(skipAnimations = false) {
         <!-- Header -->
         <div class="px-4 py-4 flex items-center gap-4">
             <!-- Thumbnail (Image) -->
-            <div class="w-20 h-20 bg-black rounded-2xl flex items-center justify-center shrink-0 overflow-hidden relative cursor-pointer border border-slate-800" onclick='event.stopPropagation(); openImageModal("${getExerciseImage(exercise)}")'>
+            <div class="w-20 h-20 bg-black rounded-xl flex items-center justify-center shrink-0 overflow-hidden relative cursor-pointer border border-slate-800" data-img="${getExerciseImage(exercise)}" data-title="${exercise.name.replace(/"/g, "&quot;")}" onclick="event.stopPropagation(); openImageModal(this.dataset.img, this.dataset.title)">
                 <img src="${getExerciseImage(exercise)}" alt="${exercise.name}" class="w-full h-full object-cover grayscale opacity-80 transition-opacity duration-300 hover:opacity-100" onerror="this.onerror=null; this.src='./assets/exercises/squat.jpg';" />
             </div>
             
@@ -6486,34 +6486,38 @@ function renderContent(skipAnimations = false) {
   safeCreateIcons();
 }
 
-function openImageModal(imgSrc) {
+function openImageModal(imgSrc, title = "Vista Previa") {
   const modal = document.getElementById("image-modal");
+  const panel = document.getElementById("image-modal-panel") || modal?.children[1];
   const container = document.getElementById("image-modal-content");
+  const titleEl = document.getElementById("image-modal-title");
 
   if (!modal || !container) return;
 
-  // Ensure modal background is visible
-  modal.classList.remove("hidden");
-  
-  // Inject the image full size
-  container.innerHTML = `<img src="${imgSrc}" class="w-full h-full object-cover rounded-3xl shadow-2xl grayscale" />`;
+  if (titleEl) titleEl.textContent = title || "Vista Previa";
 
-  // Animate in
-  setTimeout(() => {
+  // Inject full-size image with proper aspect ratio
+  container.innerHTML = `<img src="${imgSrc}" alt="${title || "Ejercicio"}" class="max-w-full max-h-[70vh] w-auto h-auto object-contain rounded-xl" />`;
+
+  // Show and animate in
+  modal.classList.remove("hidden", "pointer-events-none");
+  requestAnimationFrame(() => {
     modal.classList.remove("opacity-0");
-    modal.children[0].classList.remove("scale-95", "opacity-0");
-  }, 10);
+    if (panel) panel.classList.remove("scale-95", "opacity-0");
+  });
 }
 
 function closeImageModal() {
   const modal = document.getElementById("image-modal");
+  const panel = document.getElementById("image-modal-panel") || modal?.children[1];
   if (!modal) return;
-  modal.classList.add("opacity-0");
-  modal.children[0].classList.add("scale-95", "opacity-0");
+
+  modal.classList.add("opacity-0", "pointer-events-none");
+  if (panel) panel.classList.add("scale-95", "opacity-0");
 
   setTimeout(() => {
     modal.classList.add("hidden");
-  }, 300);
+  }, 200);
 }
 
 // --- VISIBILITY HANDLER ---
