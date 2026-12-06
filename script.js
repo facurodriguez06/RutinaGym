@@ -954,13 +954,14 @@ function buildCloudPayload() {
 function loadActiveRoutineStateFromHistory(triggerTimers = false) {
   const today = getDateKey(new Date());
   const todayRecord = trainingHistory[today];
+  let changed = false;
+
+  // Guard against sync right after reset
+  if (Date.now() - (lastLocalUpdates["global-reset"] || 0) < 6000) {
+    return false;
+  }
+
   if (todayRecord) {
-    let changed = false;
-    
-    // Guard against sync right after reset
-    if (Date.now() - (lastLocalUpdates["global-reset"] || 0) < 6000) {
-      return false;
-    }
     
     // 1. Merge completed sets
     if (todayRecord.completed_sets) {
@@ -1114,10 +1115,54 @@ function loadActiveRoutineStateFromHistory(triggerTimers = false) {
         changed = true;
       }
     }
-    
-    return changed;
   }
-  return false;
+
+  // 4. Backfill missing weights from the most recent historical workouts in Supabase
+  //    (critical on fresh domains/devices where localStorage starts empty and today has no weights yet)
+  const historyDates = Object.keys(trainingHistory)
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort()
+    .reverse();
+
+  if (historyDates.length > 0) {
+    const mergedWeights = { ...setWeights };
+    let backfilled = false;
+
+    for (const dateKey of historyDates) {
+      const rec = trainingHistory[dateKey];
+      if (!rec || !rec.weights || typeof rec.weights !== "object") continue;
+
+      Object.keys(rec.weights).forEach((key) => {
+        if (key.endsWith("_ts")) return;
+        const entry = rec.weights[key];
+        if (!entry || typeof entry !== "object") return;
+
+        ["facu", "alma"].forEach((u) => {
+          const localUpdateKey = `${key}-${u}-weight`;
+          if (Date.now() - (lastLocalUpdates[localUpdateKey] || 0) < 6000) return;
+
+          const currentVal = mergedWeights[key]?.[u];
+          const histVal = entry[u];
+          const hasCurrent = currentVal !== undefined && currentVal !== null && String(currentVal).trim() !== "";
+          const hasHist = histVal !== undefined && histVal !== null && String(histVal).trim() !== "";
+
+          if (!hasCurrent && hasHist) {
+            if (!mergedWeights[key]) mergedWeights[key] = { facu: "", alma: "" };
+            mergedWeights[key][u] = histVal;
+            backfilled = true;
+          }
+        });
+      });
+    }
+
+    if (backfilled) {
+      setWeights = mergedWeights;
+      localStorage.setItem("gymRoutineWeights_" + activeRoutineId, JSON.stringify(setWeights));
+      changed = true;
+    }
+  }
+
+  return changed;
 }
 
 function updateDOMInPlace() {
