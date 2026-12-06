@@ -2418,7 +2418,7 @@ function toggleDayModal(dateKey) {
             facuWater > 0
               ? `<div class="flex items-center gap-1">
             <span><i data-lucide="user" class="w-4 h-4 text-sky-400"></i></span>
-            <span class="${facuWater >= 2500 ? "text-emerald-400" : "text-sky-300"}">${facuWater >= 2500 ? "✅ Meta" : facuWater + "ml"}</span>
+            <span class="${facuWater >= 2500 ? "text-emerald-400" : "text-sky-300"}">${facuWater >= 2500 ? "Meta" : facuWater + "ml"}</span>
           </div>`
               : ""
           }
@@ -2426,7 +2426,7 @@ function toggleDayModal(dateKey) {
             almaWater > 0
               ? `<div class="flex items-center gap-1">
             <span><i data-lucide="user" class="w-4 h-4 text-pink-400"></i></span>
-            <span class="${almaWater >= 2000 ? "text-emerald-400" : "text-pink-300"}">${almaWater >= 2000 ? "✅ Meta" : almaWater + "ml"}</span>
+            <span class="${almaWater >= 2000 ? "text-emerald-400" : "text-pink-300"}">${almaWater >= 2000 ? "Meta" : almaWater + "ml"}</span>
           </div>`
               : ""
           }
@@ -3330,7 +3330,7 @@ function createTimerArtworkBlob(user, timeStr, exerciseName) {
     // Footer
     ctx.fillStyle = primaryColor;
     ctx.font = "bold 22px monospace";
-    ctx.fillText("⏱️ TEMPORIZADOR ACTIVO", 256, 430);
+    ctx.fillText("TEMPORIZADOR ACTIVO", 256, 430);
 
     return canvas.toDataURL("image/png");
   } catch (e) {
@@ -3713,13 +3713,13 @@ function startGlobalTimerIfNeeded() {
         const userName = mainUser === "facu" ? "Facu" : (mainUser === "session" ? "Session" : "Alma");
 
         // Update document tab title
-        document.title = `⏱️ ${timeStr} | ${state.exerciseName} - VIGOR`;
+        document.title = `${timeStr} | ${state.exerciseName} - VIGOR`;
 
         // Update Lock Screen & Dynamic Island Media Player
         if ("mediaSession" in navigator && state.lastMediaUpdate !== displaySecs) {
           state.lastMediaUpdate = displaySecs;
           try {
-            navigator.mediaSession.metadata.title = `⏱️ ${timeStr} - ${state.exerciseName} (${userName})`;
+            navigator.mediaSession.metadata.title = `${timeStr} - ${state.exerciseName} (${userName})`;
             navigator.mediaSession.metadata.artist = `Descanso: ${timeStr} restantes // VIGOR`;
             navigator.mediaSession.setPositionState({
               duration: state.totalSeconds,
@@ -5058,35 +5058,35 @@ function showAchievementModal(achievement, user) {
 
   if (!modal) return;
 
-  // Tier-based styling
+  // Tier-based styling (flat solid surfaces, no gradients)
   const tierStyles = {
     Común: {
-      card: "border-slate-500 bg-slate-900",
-      glow: "bg-gradient-to-br from-slate-400/20 to-slate-600/10",
+      card: "border-slate-700 bg-slate-900",
+      glow: "bg-transparent",
       iconBg: "bg-slate-700",
-      tier: "bg-slate-700 text-slate-300",
-      btn: "bg-slate-600 hover:bg-slate-500",
+      tier: "bg-slate-700 text-slate-200",
+      btn: "bg-slate-700 hover:bg-slate-600",
     },
     Raro: {
-      card: "border-blue-500 bg-slate-900",
-      glow: "bg-gradient-to-br from-blue-500/30 to-cyan-500/10",
-      iconBg: "bg-blue-600",
-      tier: "bg-blue-600 text-white",
-      btn: "bg-blue-600 hover:bg-blue-500",
+      card: "border-sky-500/60 bg-slate-900",
+      glow: "bg-transparent",
+      iconBg: "bg-sky-600",
+      tier: "bg-sky-600 text-white",
+      btn: "bg-sky-600 hover:bg-sky-500",
     },
     Épico: {
-      card: "border-purple-500 bg-slate-900",
-      glow: "bg-gradient-to-br from-purple-500/40 to-pink-500/20",
-      iconBg: "bg-purple-600",
-      tier: "bg-purple-600 text-white",
-      btn: "bg-purple-600 hover:bg-purple-500",
+      card: "border-violet-500/60 bg-slate-900",
+      glow: "bg-transparent",
+      iconBg: "bg-violet-600",
+      tier: "bg-violet-600 text-white",
+      btn: "bg-violet-600 hover:bg-violet-500",
     },
     Legendario: {
-      card: "border-amber-400 bg-slate-900",
-      glow: "bg-gradient-to-br from-amber-400/50 to-orange-500/30",
-      iconBg: "bg-gradient-to-br from-amber-400 to-orange-500",
-      tier: "bg-gradient-to-r from-amber-400 to-orange-500 text-black",
-      btn: "bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400",
+      card: "border-amber-500/70 bg-slate-900",
+      glow: "bg-transparent",
+      iconBg: "bg-amber-500",
+      tier: "bg-amber-500 text-black",
+      btn: "bg-amber-500 hover:bg-amber-400 text-black",
     },
   };
 
@@ -5635,7 +5635,7 @@ function renderTabs() {
     btn.innerHTML = `
                     ${
                       isActive
-                        ? `<div class="absolute inset-0 bg-gradient-to-r ${activeGradient} to-transparent opacity-50"></div>`
+                        ? `<div class="absolute left-0 top-2 bottom-2 w-0.5 rounded-full bg-[var(--accent-vigor)]"></div>`
                         : ""
                     }
                     <div class="flex flex-col relative z-10">
