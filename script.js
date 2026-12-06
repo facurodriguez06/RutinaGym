@@ -709,26 +709,30 @@ function getCloudApiBaseUrl() {
 const cloudAdapter = {
   async getState() {
     // 1. Direct Supabase Query (Universal, reliable on iOS, Android, Capacitor, PWA, Web)
+    // Note: routine_days and routine_exercises are intentionally omitted because applyCloudState
+    // reads routine.data directly from `routines`, and querying routine_exercises hits Postgres statement timeout.
     try {
-      const [profiles, routines, days, exercises, history, gamification, water] = await Promise.all([
+      const results = await Promise.allSettled([
         directSupabaseFetch("profiles?select=*"),
         directSupabaseFetch("routines?select=*&order=is_base.desc,created_at.asc"),
-        directSupabaseFetch("routine_days?select=*&order=day_index.asc"),
-        directSupabaseFetch("routine_exercises?select=*&order=position.asc"),
         directSupabaseFetch("training_history?select=*&date_key=neq.weightsState&order=date_key.desc&limit=120"),
         directSupabaseFetch("gamification?select=*"),
         directSupabaseFetch("water_state?select=*"),
       ]);
 
-      return {
-        profiles: profiles || [],
-        routines: routines || [],
-        routine_days: days || [],
-        routine_exercises: exercises || [],
-        training_history: history || [],
-        gamification: gamification || [],
-        water_state: water || [],
-      };
+      const [profilesRes, routinesRes, historyRes, gamificationRes, waterRes] = results;
+      const anyFulfilled = results.some((r) => r.status === "fulfilled");
+      if (anyFulfilled) {
+        return {
+          profiles: profilesRes.status === "fulfilled" ? (profilesRes.value || []) : [],
+          routines: routinesRes.status === "fulfilled" ? (routinesRes.value || []) : [],
+          routine_days: [],
+          routine_exercises: [],
+          training_history: historyRes.status === "fulfilled" ? (historyRes.value || []) : [],
+          gamification: gamificationRes.status === "fulfilled" ? (gamificationRes.value || []) : [],
+          water_state: waterRes.status === "fulfilled" ? (waterRes.value || []) : [],
+        };
+      }
     } catch (e) {
       console.warn("Direct Supabase getState failed, attempting proxy fallback:", e);
     }

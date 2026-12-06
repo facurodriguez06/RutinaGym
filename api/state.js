@@ -32,11 +32,9 @@ module.exports = async function handler(req, res) {
   const method = (req.method || "GET").toUpperCase();
   if (method === "GET") {
     try {
-      const [profiles, routines, days, exercises, history, gamification, water] = await Promise.all([
+      const [profiles, routines, history, gamification, water] = await Promise.all([
         supabaseFetch("profiles?select=*"),
         supabaseFetch("routines?select=*&order=is_base.desc,created_at.asc"),
-        supabaseFetch("routine_days?select=*&order=day_index.asc"),
-        supabaseFetch("routine_exercises?select=*&order=position.asc"),
         supabaseFetch("training_history?select=*&date_key=neq.weightsState&order=date_key.desc&limit=120"),
         supabaseFetch("gamification?select=*"),
         supabaseFetch("water_state?select=*"),
@@ -45,8 +43,8 @@ module.exports = async function handler(req, res) {
       return sendJson(res, 200, {
         profiles: profiles || [],
         routines: routines || [],
-        routine_days: days || [],
-        routine_exercises: exercises || [],
+        routine_days: [],
+        routine_exercises: [],
         training_history: history || [],
         gamification: gamification || [],
         water_state: water || [],
