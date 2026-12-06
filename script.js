@@ -715,7 +715,7 @@ const cloudAdapter = {
         directSupabaseFetch("routines?select=*&order=is_base.desc,created_at.asc"),
         directSupabaseFetch("routine_days?select=*&order=day_index.asc"),
         directSupabaseFetch("routine_exercises?select=*&order=position.asc"),
-        directSupabaseFetch("training_history?select=*&order=date_key.asc"),
+        directSupabaseFetch("training_history?select=*&date_key=neq.weightsState&order=date_key.desc&limit=120"),
         directSupabaseFetch("gamification?select=*"),
         directSupabaseFetch("water_state?select=*"),
       ]);
@@ -1571,13 +1571,15 @@ async function syncFromCloud() {
 // --- BACKGROUND POLLING FOR REAL-TIME SYNC ---
 let syncIntervalId = null;
 let lastLocalChangeTime = 0;
+let isPolling = false;
 
 function startCloudPolling() {
   if (syncIntervalId) clearInterval(syncIntervalId);
   syncIntervalId = setInterval(async () => {
-    if (isSyncing) return;
+    if (isSyncing || isPolling) return;
     if (Date.now() - lastLocalChangeTime < 10000) return; // Skip if user edited recently
-    
+
+    isPolling = true;
     try {
       const state = await cloudAdapter.getState();
       if (state && !state.error) {
@@ -1586,8 +1588,10 @@ function startCloudPolling() {
       }
     } catch (e) {
       console.warn("Background sync poll failed", e);
+    } finally {
+      isPolling = false;
     }
-  }, 4000);
+  }, 20000);
 }
 
 // Start polling on boot

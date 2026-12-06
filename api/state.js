@@ -37,7 +37,7 @@ module.exports = async function handler(req, res) {
         supabaseFetch("routines?select=*&order=is_base.desc,created_at.asc"),
         supabaseFetch("routine_days?select=*&order=day_index.asc"),
         supabaseFetch("routine_exercises?select=*&order=position.asc"),
-        supabaseFetch("training_history?select=*&order=date_key.asc"),
+        supabaseFetch("training_history?select=*&date_key=neq.weightsState&order=date_key.desc&limit=120"),
         supabaseFetch("gamification?select=*"),
         supabaseFetch("water_state?select=*"),
       ]);
