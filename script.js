@@ -3341,12 +3341,15 @@ function createTimerArtworkBlob(user, timeStr, exerciseName) {
 // Native iOS Live Activity Plugin Bridge (Capacitor)
 let _liveActivityPluginCache = null;
 function getLiveActivityPlugin() {
+  if (!window.Capacitor || !(window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
+    return null;
+  }
   if (_liveActivityPluginCache) return _liveActivityPluginCache;
-  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LiveActivity) {
+  if (window.Capacitor.Plugins && window.Capacitor.Plugins.LiveActivity) {
     _liveActivityPluginCache = window.Capacitor.Plugins.LiveActivity;
     return _liveActivityPluginCache;
   }
-  if (window.Capacitor && window.Capacitor.registerPlugin) {
+  if (window.Capacitor.registerPlugin) {
     _liveActivityPluginCache = window.Capacitor.registerPlugin("LiveActivity");
     return _liveActivityPluginCache;
   }
@@ -3595,6 +3598,7 @@ function updateBodyScrollLock() {
 
 function showTimer(user, exerciseName, seconds, options = {}) {
   const isStopwatch = options.isStopwatch || false;
+  const isBackgroundOnly = user === "session" || options.backgroundOnly || false;
   
   // 1. Set State for this user
   timerState[user] = {
@@ -3603,23 +3607,23 @@ function showTimer(user, exerciseName, seconds, options = {}) {
     totalSeconds: seconds,
     currentSeconds: isStopwatch ? 0 : seconds,
     exerciseName: exerciseName,
-    minimized: false,
+    minimized: isBackgroundOnly,
     active: true,
     isStopwatch: isStopwatch
   };
 
   // 2. Logic to determine display
-  // If another user is already Full Screen, minimize them?
-  // OR just force this new one to be Full Screen and minimize the other.
-  // We'll force this one to Full Screen.
+  // Background-only timers (like the workout session stopwatch) should never hijack
+  // the rest timer modal or minimize an active rest timer.
+  if (!isBackgroundOnly) {
+    if (activeFullModalUser && activeFullModalUser !== user) {
+      // Minimize the currently active user
+      timerState[activeFullModalUser].minimized = true;
+    }
 
-  if (activeFullModalUser && activeFullModalUser !== user) {
-    // Minimize the currently active user
-    timerState[activeFullModalUser].minimized = true;
+    activeFullModalUser = user;
+    timerState[user].minimized = false;
   }
-
-  activeFullModalUser = user;
-  timerState[user].minimized = false;
 
   // Manage Scroll Lock
   updateBodyScrollLock();
@@ -3632,14 +3636,10 @@ function showTimer(user, exerciseName, seconds, options = {}) {
   requestWakeLock();
   enableBackgroundMode(exerciseName, seconds, user);
 
-  // Native Live Activity for Dynamic Island (Capacitor iOS)
+  // Native Live Activity for Dynamic Island (Capacitor iOS only)
   const LiveActivity = getLiveActivityPlugin();
-  const capInfo = "Capacitor=" + !!window.Capacitor +
-    " isNative=" + (window.Capacitor?.isNativePlatform ? window.Capacitor.isNativePlatform() : "N/A") +
-    " Plugins=" + (window.Capacitor?.Plugins ? Object.keys(window.Capacitor.Plugins).join(",") : "none") +
-    " registerPlugin=" + !!(window.Capacitor?.registerPlugin);
-  if (window.Capacitor?.Plugins?.LiveActivity) {
-    window.Capacitor.Plugins.LiveActivity.startRestTimer({
+  if (LiveActivity) {
+    LiveActivity.startRestTimer({
       exerciseName: exerciseName,
       userName: user === "facu" ? "Facu" : (user === "session" ? "Session" : "Alma"),
       seconds: seconds,
@@ -3652,12 +3652,8 @@ function showTimer(user, exerciseName, seconds, options = {}) {
         console.log("[LA] OK! id=", result.id);
       }
     }).catch(e => {
-      alert("[LA] Exception (startRestTimer): " + JSON.stringify(e));
-      console.error("[LA] Exception: ", e);
+      console.error("[LA] Exception (startRestTimer):", e);
     });
-  } else {
-    console.warn("[LA] Plugin NOT found.", capInfo);
-    // Don't alert here to avoid spamming the user when they test in the browser
   }
 }
 
@@ -3840,8 +3836,8 @@ function renderTimerUI() {
   // Clear Mini Container
   miniContainer.innerHTML = "";
 
-  // Check if anyone is active
-  const anyActive = timerState.facu.active || timerState.alma.active || (timerState.session && timerState.session.active);
+  // Check if any visible rest timer is active (session stopwatch has its own panel)
+  const anyActive = timerState.facu.active || timerState.alma.active;
 
   if (!anyActive) {
     modal.classList.add("hidden");
@@ -3887,8 +3883,8 @@ function renderTimerUI() {
     modal.classList.add("bg-transparent", "pointer-events-none");
   }
 
-  // Render Bubbles (for anyone minimized or NOT the active full screen)
-  ["facu", "alma", "session"].forEach((user) => {
+  // Render Bubbles (for rest timers that are minimized or NOT the active full screen)
+  ["facu", "alma"].forEach((user) => {
     const state = timerState[user];
     if (state.active && (state.minimized || user !== activeFullModalUser)) {
       // Render Bubble
@@ -4109,7 +4105,7 @@ function updateTimerDisplay() {
 function hideTimer(user) {
   const LiveActivity = getLiveActivityPlugin();
   if (LiveActivity) {
-    LiveActivity.endRestTimer({ userName: user === "facu" ? "Facu" : (user === "session" ? "Session" : "Alma"), dismissImmediately: true }).catch(e => alert("Error (endRestTimer): " + JSON.stringify(e)));
+    LiveActivity.endRestTimer({ userName: user === "facu" ? "Facu" : (user === "session" ? "Session" : "Alma"), dismissImmediately: true }).catch(e => console.error("[LA] Error (endRestTimer):", e));
   }
 
   if (user) {
@@ -4120,7 +4116,7 @@ function hideTimer(user) {
     if (activeFullModalUser === user) {
       // If there are other active users, we could expand one.
       // For simplicity, we just clear the full screen if the active one is hidden.
-      const others = ["facu", "alma", "session"].filter(u => u !== user);
+      const others = ["facu", "alma"].filter(u => u !== user);
       const nextUser = others.find(u => timerState[u].active && !timerState[u].minimized);
 
       if (nextUser) {
@@ -5838,7 +5834,7 @@ function toggleWarmupTimer(id) {
         exerciseName: exName,
         userName: whoTrainsToday === "alma" ? "Alma" : "Facu",
         seconds: state.time
-      }).catch(e => alert("Error iniciando Dynamic Island: " + JSON.stringify(e)));
+      }).catch(e => console.error("[LA] Error starting Dynamic Island:", e));
     }
   }
 
