@@ -6699,59 +6699,18 @@ if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App
   });
 }
 
-// --- SERVICE WORKER REGISTRATION WITH AUTO-UPDATE ---
+// --- SERVICE WORKER REGISTRATION (SILENT BACKGROUND UPDATE, NO FORCED RELOAD) ---
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", async () => {
-    // Limpiar todos los cachés viejos automáticamente
-    if ("caches" in window) {
-      const cacheNames = await caches.keys();
-      const currentCacheVersion = "gym-rutina-v12";
-      for (const cacheName of cacheNames) {
-        if (cacheName !== currentCacheVersion) {
-          console.log("Limpiando caché viejo:", cacheName);
-          await caches.delete(cacheName);
-        }
-      }
-    }
-
+  window.addEventListener("load", () => {
     navigator.serviceWorker
       .register("sw.js")
       .then((registration) => {
         console.log("ServiceWorker registered with scope:", registration.scope);
-
-        // Forzar verificación de actualizaciones
-        registration.update();
-
-        // Verificar actualizaciones automáticamente
-        registration.addEventListener("updatefound", () => {
-          const newWorker = registration.installing;
-          console.log("Nueva versión del Service Worker encontrada...");
-
-          newWorker.addEventListener("statechange", () => {
-            if (
-              newWorker.state === "installed" &&
-              navigator.serviceWorker.controller
-            ) {
-              // Hay una nueva versión lista, recargar automáticamente
-              console.log("Nueva versión instalada, recargando...");
-              window.location.reload();
-            }
-          });
-        });
+        registration.update().catch(() => {});
       })
       .catch((error) => {
         console.log("ServiceWorker registration failed:", error);
       });
-
-    // Si el Service Worker toma control, recargar para aplicar cambios
-    let refreshing = false;
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!refreshing) {
-        refreshing = true;
-        console.log("Service Worker actualizado, recargando página...");
-        window.location.reload();
-      }
-    });
   });
 }
 
