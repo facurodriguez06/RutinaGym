@@ -478,6 +478,9 @@ function selectWhoTrainsToday(who) {
   if (typeof updateLiveVolumeUI === "function") {
     updateLiveVolumeUI();
   }
+  if (currentView === "nutrition" && typeof renderNutritionView === "function") {
+    renderNutritionView();
+  }
 }
 
 function updateThemeColor() {
@@ -718,9 +721,19 @@ const cloudAdapter = {
         directSupabaseFetch("training_history?select=*&date_key=neq.weightsState&order=date_key.desc&limit=120"),
         directSupabaseFetch("gamification?select=*"),
         directSupabaseFetch("water_state?select=*"),
+        directSupabaseFetch("nutrition_goals?select=*"),
+        directSupabaseFetch("nutrition_meals?select=*&order=updated_at.desc&limit=200"),
       ]);
 
-      const [profilesRes, routinesRes, historyRes, gamificationRes, waterRes] = results;
+      const [
+        profilesRes,
+        routinesRes,
+        historyRes,
+        gamificationRes,
+        waterRes,
+        nutritionGoalsRes,
+        nutritionMealsRes,
+      ] = results;
       const anyFulfilled = results.some((r) => r.status === "fulfilled");
       if (anyFulfilled) {
         return {
@@ -731,6 +744,8 @@ const cloudAdapter = {
           training_history: historyRes.status === "fulfilled" ? (historyRes.value || []) : [],
           gamification: gamificationRes.status === "fulfilled" ? (gamificationRes.value || []) : [],
           water_state: waterRes.status === "fulfilled" ? (waterRes.value || []) : [],
+          nutrition_goals: nutritionGoalsRes.status === "fulfilled" ? (nutritionGoalsRes.value || []) : [],
+          nutrition_meals: nutritionMealsRes.status === "fulfilled" ? (nutritionMealsRes.value || []) : [],
         };
       }
     } catch (e) {
@@ -821,11 +836,34 @@ const cloudAdapter = {
         }));
       }
 
-      const settled = await Promise.allSettled(results);
+      const nutritionResults = [];
+      if (Array.isArray(payload.nutrition_goals) && payload.nutrition_goals.length > 0) {
+        nutritionResults.push(directSupabaseFetch("nutrition_goals?on_conflict=user_id", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload.nutrition_goals),
+        }));
+      }
+      if (Array.isArray(payload.nutrition_meals) && payload.nutrition_meals.length > 0) {
+        nutritionResults.push(directSupabaseFetch("nutrition_meals?on_conflict=id", {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload.nutrition_meals),
+        }));
+      }
+
+      const [settled, nutritionSettled] = await Promise.all([
+        Promise.allSettled(results),
+        Promise.allSettled(nutritionResults),
+      ]);
       const rejected = settled.filter((s) => s.status === "rejected");
       if (rejected.length > 0) {
         console.warn("Some direct Supabase upserts rejected:", rejected.map(r => r.reason?.message));
         return false;
+      }
+      const nutritionRejected = nutritionSettled.filter((s) => s.status === "rejected");
+      if (nutritionRejected.length > 0) {
+        console.warn("Nutrition Supabase upsert warning:", nutritionRejected.map(r => r.reason?.message));
       }
       return true;
     } catch (e) {
@@ -952,6 +990,9 @@ function buildCloudPayload() {
         last_updated_date: waterState.date || new Date().toDateString(),
       }
     ],
+    ...(typeof buildNutritionCloudPayload === "function"
+      ? buildNutritionCloudPayload()
+      : { nutrition_goals: [], nutrition_meals: [] }),
   };
 }
 
@@ -1563,6 +1604,10 @@ function applyCloudState(state, triggerTimers = false) {
     }
   }
 
+  if (typeof applyNutritionCloudState === "function") {
+    applyNutritionCloudState(state);
+  }
+
   return true;
 }
 
@@ -1607,6 +1652,9 @@ document.addEventListener("visibilitychange", () => {
     if (syncIntervalId) {
       clearInterval(syncIntervalId);
       syncIntervalId = null;
+    }
+    if (typeof stopFoodCamera === "function") {
+      stopFoodCamera();
     }
   } else {
     startCloudPolling();
@@ -1775,6 +1823,9 @@ async function saveToCloud() {
   localStorage.setItem("gymTrainingHistory", JSON.stringify(trainingHistory));
   localStorage.setItem("gymGamification", JSON.stringify(gamification));
   localStorage.setItem("water_tracker_state", JSON.stringify(waterState));
+  if (typeof saveNutritionStateLocal === "function") {
+    saveNutritionStateLocal();
+  }
   const ok = await cloudAdapter.saveState(buildCloudPayload());
   if (!ok) {
     console.warn("Cloud save failed");
@@ -1837,6 +1888,9 @@ loadFromCloud().then(() => {
     typeof renderAchievements === "function"
   )
     renderAchievements();
+  if (currentView === "nutrition" && typeof renderNutritionView === "function") {
+    renderNutritionView();
+  }
 });
 
 // --- THEME STATE ---
@@ -2086,7 +2140,8 @@ function navigateTo(view) {
     "view-water",
     "view-stats",
     "view-achievements",
-    "ai-routine-view"
+    "ai-routine-view",
+    "view-nutrition"
   ];
   viewIds.forEach((id) => {
     const el = document.getElementById(id);
@@ -2106,6 +2161,12 @@ function navigateTo(view) {
     if (waterView) {
       waterView.classList.remove("hidden");
       calculateAndRenderWaterGoal();
+    }
+  } else if (view === "nutrition") {
+    const nutritionView = document.getElementById("view-nutrition");
+    if (nutritionView) {
+      nutritionView.classList.remove("hidden");
+      renderNutritionView();
     }
   } else if (view === "stats") {
     const statsView = document.getElementById("view-stats");
@@ -8427,7 +8488,7 @@ function addChatMessage(sender, text) {
 }
 
 function escapeHTML(str) {
-  return str
+  return String(str ?? "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -9834,4 +9895,1149 @@ window.handleStoryPhotoUpload = handleStoryPhotoUpload;
 window.useDefaultStoryBackground = useDefaultStoryBackground;
 window.shareStoryImage = shareStoryImage;
 window.downloadStoryImage = downloadStoryImage;
+
+// ==========================================================================
+// NUTRITION SCANNER & DAILY MACRO TRACKER
+// ==========================================================================
+const NUTRITION_GOALS_KEY = "gymNutritionGoals";
+const NUTRITION_MEALS_KEY = "gymNutritionMeals";
+const NUTRITION_ACTIVE_USER_KEY = "gymNutritionActiveUser";
+
+function getNutritionCoreApi() {
+  return window.NutritionCore || {
+    MEAL_TYPES: ["Desayuno", "Almuerzo", "Merienda", "Cena", "Snack"],
+    DEFAULT_NUTRITION_GOALS: { calories: 2200, protein: 150, carbs: 240, fat: 70 },
+    recalculateItemByGrams: (item, grams) => ({ ...item, estimatedGrams: grams }),
+    calculateMealTotals: () => ({ calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 }),
+    normalizeNutritionAnalysis: () => ({ ok: false, message: "Módulo nutricional no disponible" }),
+    aggregateDailyNutrition: (meals, dateKey, userKey) => ({ dateKey, mealCount: 0, totals: { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 }, meals: [] }),
+    upsertMeal: (meals, meal) => [...(meals || []), meal],
+    softDeleteMeal: (meals) => meals || [],
+    repeatMealToDate: (meals) => ({ meals: meals || [], meal: null }),
+  };
+}
+
+function getDefaultNutritionGoalForUser() {
+  const defaults = getNutritionCoreApi().DEFAULT_NUTRITION_GOALS;
+  return {
+    calories: defaults.calories,
+    protein: defaults.protein,
+    carbs: defaults.carbs,
+    fat: defaults.fat,
+    updatedAt: null,
+  };
+}
+
+function loadNutritionGoalsLocal() {
+  const defaults = {
+    facu: getDefaultNutritionGoalForUser(),
+    alma: getDefaultNutritionGoalForUser(),
+  };
+  try {
+    const raw = JSON.parse(localStorage.getItem(NUTRITION_GOALS_KEY) || "{}");
+    return {
+      facu: { ...defaults.facu, ...(raw.facu || {}) },
+      alma: { ...defaults.alma, ...(raw.alma || {}) },
+    };
+  } catch (_) {
+    return defaults;
+  }
+}
+
+function loadNutritionMealsLocal() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NUTRITION_MEALS_KEY) || "[]");
+    return Array.isArray(raw) ? raw : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+let nutritionGoals = loadNutritionGoalsLocal();
+let nutritionMeals = loadNutritionMealsLocal();
+let nutritionSelectedDate = getDateKey(new Date());
+let nutritionActiveUser = localStorage.getItem(NUTRITION_ACTIVE_USER_KEY) || (whoTrainsToday === "alma" ? "alma" : "facu");
+const expandedNutritionMealIds = new Set();
+
+let foodCameraStream = null;
+let foodCameraDevices = [];
+let foodCameraDeviceIndex = 0;
+let foodCameraFacingMode = "environment";
+let foodCameraRequestSeq = 0;
+
+let foodScannerState = {
+  mode: "camera",
+  editingMealId: null,
+  compressedImage: "",
+  mealName: "",
+  mealType: "Almuerzo",
+  confidence: "media",
+  briefNote: "",
+  userNote: "",
+  items: [],
+};
+
+function saveNutritionStateLocal() {
+  try {
+    localStorage.setItem(NUTRITION_GOALS_KEY, JSON.stringify(nutritionGoals));
+    localStorage.setItem(NUTRITION_MEALS_KEY, JSON.stringify(nutritionMeals));
+  } catch (e) {
+    console.warn("Error saving nutrition state locally:", e);
+  }
+}
+
+function getNutritionActiveUser() {
+  if (whoTrainsToday === "facu") return "facu";
+  if (whoTrainsToday === "alma") return "alma";
+  return nutritionActiveUser === "alma" ? "alma" : "facu";
+}
+
+function getNutritionCloudUserId(userKey) {
+  return userKey === "alma" ? getAlmaUserId() : getCloudUserId();
+}
+
+function resolveNutritionUserKey(userId) {
+  if (userId === "alma" || userId === getAlmaUserId() || userId === PRIMARY_ALMA_ID || String(userId || "").endsWith("a")) {
+    return "alma";
+  }
+  return "facu";
+}
+
+function setNutritionActiveUser(userKey) {
+  nutritionActiveUser = userKey === "alma" ? "alma" : "facu";
+  localStorage.setItem(NUTRITION_ACTIVE_USER_KEY, nutritionActiveUser);
+  renderNutritionView();
+}
+
+function buildNutritionCloudPayload() {
+  const nowIso = new Date().toISOString();
+  const goalsPayload = ["facu", "alma"]
+    .filter((userKey) => {
+      const goal = nutritionGoals[userKey];
+      return Boolean(goal && goal.updatedAt !== null && goal.updatedAt !== undefined && goal.updatedAt !== "");
+    })
+    .map((userKey) => {
+      const goal = nutritionGoals[userKey];
+      return {
+        user_id: getNutritionCloudUserId(userKey),
+        calories_goal: Math.round(Number(goal.calories) || 2200),
+        protein_goal: Number(goal.protein) || 150,
+        carbs_goal: Number(goal.carbs) || 240,
+        fat_goal: Number(goal.fat) || 70,
+        updated_at: goal.updatedAt,
+      };
+    });
+
+  const mealsPayload = (Array.isArray(nutritionMeals) ? nutritionMeals : [])
+    .slice()
+    .sort((a, b) => toTimestampMs(b?.updatedAt || b?.createdAt) - toTimestampMs(a?.updatedAt || a?.createdAt))
+    .slice(0, 200)
+    .map((meal) => ({
+      id: meal.id,
+      user_id: meal.userId || getNutritionCloudUserId(meal.userKey || "facu"),
+      date_key: meal.dateKey,
+      meal_type: meal.mealType || "Almuerzo",
+      meal_name: meal.mealName || "",
+      items: Array.isArray(meal.items) ? meal.items : [],
+      totals: meal.totals || getNutritionCoreApi().calculateMealTotals(meal.items || []),
+      confidence: meal.confidence || "media",
+      brief_note: meal.briefNote || "",
+      user_note: meal.userNote || "",
+      deleted: !!meal.deleted,
+      created_at: meal.createdAt || nowIso,
+      updated_at: meal.updatedAt || meal.createdAt || nowIso,
+    }));
+
+  return {
+    nutrition_goals: goalsPayload,
+    nutrition_meals: mealsPayload,
+  };
+}
+
+function toTimestampMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  const parsed = Date.parse(String(value || ""));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function applyNutritionCloudState(state) {
+  if (!state) return;
+  let updated = false;
+
+  if (Array.isArray(state.nutrition_goals) && state.nutrition_goals.length > 0) {
+    state.nutrition_goals.forEach((row) => {
+      if (!row || !row.user_id) return;
+      const userKey = resolveNutritionUserKey(row.user_id);
+      const localGoal = nutritionGoals[userKey] || getDefaultNutritionGoalForUser();
+      const cloudTs = toTimestampMs(row.updated_at);
+      const localTs = toTimestampMs(localGoal.updatedAt);
+      if (!localGoal.updatedAt || cloudTs >= localTs) {
+        nutritionGoals[userKey] = {
+          calories: Number(row.calories_goal) || 2200,
+          protein: Number(row.protein_goal) || 150,
+          carbs: Number(row.carbs_goal) || 240,
+          fat: Number(row.fat_goal) || 70,
+          updatedAt: row.updated_at || new Date().toISOString(),
+        };
+        updated = true;
+      }
+    });
+  }
+
+  if (Array.isArray(state.nutrition_meals)) {
+    const byId = new Map();
+    (Array.isArray(nutritionMeals) ? nutritionMeals : []).forEach((meal) => {
+      if (meal && meal.id) byId.set(meal.id, meal);
+    });
+
+    state.nutrition_meals.forEach((row) => {
+      if (!row || !row.id) return;
+      const userKey = resolveNutritionUserKey(row.user_id);
+      const items = Array.isArray(row.items) ? row.items : [];
+      const cloudMeal = {
+        id: row.id,
+        userKey,
+        userId: row.user_id,
+        dateKey: row.date_key,
+        mealType: row.meal_type || "Almuerzo",
+        mealName: row.meal_name || "",
+        items,
+        totals: row.totals && typeof row.totals === "object"
+          ? row.totals
+          : getNutritionCoreApi().calculateMealTotals(items),
+        confidence: row.confidence || "media",
+        briefNote: row.brief_note || "",
+        userNote: row.user_note || "",
+        deleted: !!row.deleted,
+        createdAt: row.created_at || new Date().toISOString(),
+        updatedAt: row.updated_at || row.created_at || new Date().toISOString(),
+      };
+
+      const existing = byId.get(cloudMeal.id);
+      if (!existing) {
+        byId.set(cloudMeal.id, cloudMeal);
+        updated = true;
+      } else {
+        const cloudTs = toTimestampMs(row.updated_at || row.created_at);
+        const localTs = toTimestampMs(existing.updatedAt || existing.createdAt);
+        if (cloudTs > localTs || (cloudTs === localTs && cloudMeal.deleted && !existing.deleted)) {
+          byId.set(cloudMeal.id, cloudMeal);
+          updated = true;
+        }
+      }
+    });
+
+    if (updated) {
+      nutritionMeals = Array.from(byId.values()).sort(
+        (a, b) => toTimestampMs(b.createdAt) - toTimestampMs(a.createdAt),
+      );
+    }
+  }
+
+  if (updated) {
+    saveNutritionStateLocal();
+    if (currentView === "nutrition") {
+      renderNutritionView();
+    }
+  }
+}
+
+function setNutritionDate(dateKey) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dateKey || ""))) return;
+  nutritionSelectedDate = dateKey;
+  renderNutritionView();
+}
+
+function shiftNutritionDate(deltaDays) {
+  const parts = nutritionSelectedDate.split("-").map(Number);
+  const date = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]) : new Date();
+  date.setDate(date.getDate() + Number(deltaDays || 0));
+  nutritionSelectedDate = getDateKey(date);
+  renderNutritionView();
+}
+
+function setNutritionDateToday() {
+  nutritionSelectedDate = getDateKey(new Date());
+  renderNutritionView();
+}
+
+function toggleNutritionGoalsEditor(forceState) {
+  const editor = document.getElementById("nutrition-goals-editor");
+  if (!editor) return;
+  const shouldShow = typeof forceState === "boolean" ? forceState : editor.classList.contains("hidden");
+  if (shouldShow) {
+    const activeUser = getNutritionActiveUser();
+    const goal = nutritionGoals[activeUser] || getDefaultNutritionGoalForUser();
+    const calInput = document.getElementById("nutrition-goal-input-calories");
+    const proInput = document.getElementById("nutrition-goal-input-protein");
+    const carbInput = document.getElementById("nutrition-goal-input-carbs");
+    const fatInput = document.getElementById("nutrition-goal-input-fat");
+    if (calInput) calInput.value = Math.round(Number(goal.calories) || 2200);
+    if (proInput) proInput.value = Math.round(Number(goal.protein) || 150);
+    if (carbInput) carbInput.value = Math.round(Number(goal.carbs) || 240);
+    if (fatInput) fatInput.value = Math.round(Number(goal.fat) || 70);
+    editor.classList.remove("hidden");
+  } else {
+    editor.classList.add("hidden");
+  }
+}
+
+function saveNutritionGoalsFromForm() {
+  const activeUser = getNutritionActiveUser();
+  const cal = Math.max(500, Math.round(Number(document.getElementById("nutrition-goal-input-calories")?.value) || 2200));
+  const protein = Math.max(0, Math.round(Number(document.getElementById("nutrition-goal-input-protein")?.value) || 0));
+  const carbs = Math.max(0, Math.round(Number(document.getElementById("nutrition-goal-input-carbs")?.value) || 0));
+  const fat = Math.max(0, Math.round(Number(document.getElementById("nutrition-goal-input-fat")?.value) || 0));
+
+  nutritionGoals[activeUser] = {
+    calories: cal,
+    protein,
+    carbs,
+    fat,
+    updatedAt: new Date().toISOString(),
+  };
+  saveNutritionStateLocal();
+  toggleNutritionGoalsEditor(false);
+  renderNutritionView();
+  saveToCloud();
+  showToast("check-circle-2", "text-emerald-400", "Objetivos nutricionales guardados");
+}
+
+function getConfidenceBadgeClasses(confidence) {
+  if (confidence === "alta") return "border-emerald-500/40 text-emerald-400 bg-slate-800";
+  if (confidence === "baja") return "border-red-500/40 text-red-400 bg-slate-800";
+  return "border-amber-500/40 text-amber-400 bg-slate-800";
+}
+
+function bindNutritionMealsListListener() {
+  const listEl = document.getElementById("nutrition-meals-list");
+  if (!listEl || listEl.dataset?.listenerBound === "true") return;
+  if (!listEl.dataset) listEl.dataset = {};
+  listEl.dataset.listenerBound = "true";
+  listEl.addEventListener("click", (event) => {
+    const btn = event.target?.closest?.("button[data-action][data-meal-id]");
+    if (!btn || (typeof listEl.contains === "function" && !listEl.contains(btn))) return;
+    const action = btn.getAttribute("data-action");
+    const mealId = btn.getAttribute("data-meal-id");
+    if (!mealId) return;
+    if (action === "toggle") toggleNutritionMealDetails(mealId);
+    else if (action === "edit") editNutritionMeal(mealId);
+    else if (action === "repeat") repeatNutritionMeal(mealId);
+    else if (action === "delete") deleteNutritionMeal(mealId);
+  });
+}
+
+function renderNutritionView() {
+  const activeUser = getNutritionActiveUser();
+  const goal = nutritionGoals[activeUser] || getDefaultNutritionGoalForUser();
+  const core = getNutritionCoreApi();
+  const summary = core.aggregateDailyNutrition(nutritionMeals, nutritionSelectedDate, activeUser);
+  const totals = summary.totals || { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
+
+  const datePicker = document.getElementById("nutrition-date-picker");
+  if (datePicker) datePicker.value = nutritionSelectedDate;
+
+  const userBadge = document.getElementById("nutrition-active-user-badge");
+  if (userBadge) {
+    userBadge.textContent = activeUser === "alma" ? "Alma" : "Facu";
+    userBadge.className = `px-2.5 py-1 rounded-md border text-xs font-mono uppercase tracking-wider ${
+      activeUser === "alma"
+        ? "border-[var(--accent-alma)] text-[var(--accent-alma)] bg-slate-800"
+        : "border-[var(--accent-facu)] text-[var(--accent-facu)] bg-slate-800"
+    }`;
+  }
+
+  const switcher = document.getElementById("nutrition-user-switcher");
+  if (switcher) {
+    switcher.classList.toggle("hidden", whoTrainsToday !== "both");
+    switcher.querySelectorAll("button[data-nutrition-user]").forEach((btn) => {
+      const targetUser = btn.getAttribute("data-nutrition-user");
+      const isActive = targetUser === activeUser;
+      btn.className = isActive
+        ? "px-3 py-1 rounded-md text-xs font-semibold bg-[var(--bg-elevated)] text-white border border-[var(--border-hover)]"
+        : "px-3 py-1 rounded-md text-xs font-semibold text-slate-400 hover:text-white";
+    });
+  }
+
+  const consumedEl = document.getElementById("nutrition-consumed-kcal");
+  const goalEl = document.getElementById("nutrition-goal-kcal");
+  const remainingEl = document.getElementById("nutrition-remaining-kcal");
+  const calBarEl = document.getElementById("nutrition-calories-bar");
+
+  const goalCalories = Math.max(1, Number(goal.calories) || 2200);
+  const consumedCalories = Math.round(Number(totals.calories) || 0);
+  const diffCalories = Math.round(goalCalories - consumedCalories);
+  const calPct = Math.min(100, Math.max(0, Math.round((consumedCalories / goalCalories) * 100)));
+
+  if (consumedEl) consumedEl.textContent = String(consumedCalories);
+  if (goalEl) goalEl.textContent = String(goalCalories);
+  if (remainingEl) {
+    remainingEl.textContent = diffCalories >= 0
+      ? `Restan ${diffCalories} kcal`
+      : `Excedido por ${Math.abs(diffCalories)} kcal`;
+  }
+  if (calBarEl) {
+    calBarEl.style.width = `${calPct}%`;
+  }
+
+  const macroConfigs = [
+    { key: "protein", textId: "nutrition-protein-text", barId: "nutrition-protein-bar" },
+    { key: "carbs", textId: "nutrition-carbs-text", barId: "nutrition-carbs-bar" },
+    { key: "fat", textId: "nutrition-fat-text", barId: "nutrition-fat-bar" },
+  ];
+  macroConfigs.forEach(({ key, textId, barId }) => {
+    const consumed = Math.round((Number(totals[key]) || 0) * 10) / 10;
+    const target = Math.max(0, Math.round(Number(goal[key]) || 0));
+    const pct = target > 0 ? Math.min(100, Math.max(0, Math.round((consumed / target) * 100))) : 0;
+    const textEl = document.getElementById(textId);
+    const barEl = document.getElementById(barId);
+    if (textEl) textEl.textContent = `${consumed} / ${target} g`;
+    if (barEl) barEl.style.width = `${pct}%`;
+  });
+
+  const countEl = document.getElementById("nutrition-meal-count");
+  if (countEl) {
+    countEl.textContent = `${summary.mealCount} ${summary.mealCount === 1 ? "registro" : "registros"}`;
+  }
+
+  const listEl = document.getElementById("nutrition-meals-list");
+  if (listEl) {
+    bindNutritionMealsListListener();
+    if (!summary.meals.length) {
+      listEl.innerHTML = `
+        <div class="p-6 rounded-lg border border-dashed border-slate-800 bg-slate-800 text-center space-y-2">
+          <i data-lucide="utensils" class="w-6 h-6 text-slate-500 mx-auto"></i>
+          <p class="text-sm font-medium text-slate-300">Sin comidas registradas en esta fecha</p>
+          <p class="text-xs text-slate-400">Escaneá un plato con la cámara o cargalo manualmente.</p>
+        </div>
+      `;
+    } else {
+      listEl.innerHTML = summary.meals
+        .map((meal) => {
+          const mealTotals = meal.totals || core.calculateMealTotals(meal.items || []);
+          const items = Array.isArray(meal.items) ? meal.items : [];
+          const isExpanded = expandedNutritionMealIds.has(meal.id);
+          const safeId = escapeHTML(String(meal.id || ""));
+          const safeName = escapeHTML(String(meal.mealName || "Comida sin título"));
+          const safeType = escapeHTML(String(meal.mealType || "Comida"));
+          const confidence = String(meal.confidence || "media");
+          const safeConfidence = escapeHTML(confidence);
+          const noteText = meal.briefNote || meal.userNote || "";
+
+          return `
+            <article class="rounded-lg border border-slate-800 bg-slate-800 p-4 space-y-3">
+              <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                <button type="button" data-action="toggle" data-meal-id="${safeId}" class="text-left flex-1 space-y-1.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2 py-0.5 rounded border border-slate-800 bg-slate-900 text-[11px] font-mono uppercase text-slate-300">${safeType}</span>
+                    <span class="px-2 py-0.5 rounded border text-[11px] font-mono uppercase ${getConfidenceBadgeClasses(confidence)}">Confianza: ${safeConfidence}</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <h4 class="text-sm font-bold text-slate-100">${safeName}</h4>
+                    <i data-lucide="${isExpanded ? "chevron-up" : "chevron-down"}" class="w-4 h-4 text-slate-400"></i>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums font-mono">
+                    <span class="text-slate-200 font-semibold">${Math.round(Number(mealTotals.calories) || 0)} kcal</span>
+                    <span>P ${Number(mealTotals.protein) || 0} g</span>
+                    <span>C ${Number(mealTotals.carbs) || 0} g</span>
+                    <span>G ${Number(mealTotals.fat) || 0} g</span>
+                  </div>
+                </button>
+
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button type="button" data-action="edit" data-meal-id="${safeId}"
+                    class="px-2.5 py-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-[#3f3f46] text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                    <span>Ver / Editar</span>
+                  </button>
+                  <button type="button" data-action="repeat" data-meal-id="${safeId}"
+                    class="px-2.5 py-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-[#3f3f46] text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                    <span>Repetir comida</span>
+                  </button>
+                  <button type="button" data-action="delete" data-meal-id="${safeId}" aria-label="Eliminar comida"
+                    class="p-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-red-500/40 text-red-400">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+
+              ${isExpanded ? `
+                <div class="pt-3 border-t border-slate-800 space-y-2">
+                  ${noteText ? `<p class="text-xs text-slate-400">${escapeHTML(String(noteText))}</p>` : ""}
+                  <div class="space-y-1.5">
+                    ${items.map((item) => `
+                      <div class="flex items-center justify-between gap-2 text-xs py-1 px-2.5 rounded bg-slate-900 border border-slate-800">
+                        <span class="text-slate-200 truncate">${escapeHTML(String(item.name || "Alimento"))} (${Number(item.estimatedGrams) || 0} g)</span>
+                        <span class="text-slate-400 font-mono tabular-nums flex-shrink-0">
+                          ${Math.round(Number(item.calories) || 0)} kcal · P ${Number(item.protein) || 0}g · C ${Number(item.carbs) || 0}g · G ${Number(item.fat) || 0}g
+                        </span>
+                      </div>
+                    `).join("")}
+                  </div>
+                </div>
+              ` : ""}
+            </article>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  safeCreateIcons();
+}
+
+function toggleNutritionMealDetails(mealId) {
+  if (expandedNutritionMealIds.has(mealId)) {
+    expandedNutritionMealIds.delete(mealId);
+  } else {
+    expandedNutritionMealIds.add(mealId);
+  }
+  renderNutritionView();
+}
+
+function repeatNutritionMeal(mealId) {
+  const core = getNutritionCoreApi();
+  const activeUser = getNutritionActiveUser();
+  const nowIso = new Date().toISOString();
+  const newId = `meal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const res = core.repeatMealToDate(nutritionMeals, mealId, nutritionSelectedDate, newId, nowIso);
+  if (!res || !res.meal) return;
+
+  res.meal.userKey = activeUser;
+  res.meal.userId = getNutritionCloudUserId(activeUser);
+  nutritionMeals = core.upsertMeal(nutritionMeals, res.meal);
+  saveNutritionStateLocal();
+  renderNutritionView();
+  saveToCloud();
+  showToast("copy", "text-emerald-400", "Comida repetida en el día seleccionado");
+}
+
+function deleteNutritionMeal(mealId) {
+  showConfirmModal(
+    "Eliminar comida",
+    "Se eliminará este registro del historial nutricional.",
+    () => {
+      const core = getNutritionCoreApi();
+      nutritionMeals = core.softDeleteMeal(nutritionMeals, mealId, new Date().toISOString());
+      saveNutritionStateLocal();
+      renderNutritionView();
+      saveToCloud();
+      showToast("trash-2", "text-red-400", "Comida eliminada");
+    },
+  );
+}
+
+function setScannerError(message) {
+  const box = document.getElementById("food-scanner-error");
+  const text = document.getElementById("food-scanner-error-text");
+  if (!box || !text) return;
+  if (!message) {
+    box.classList.add("hidden");
+    text.textContent = "";
+  } else {
+    text.textContent = message;
+    box.classList.remove("hidden");
+  }
+}
+
+function setFoodScannerStep(step) {
+  const captureEl = document.getElementById("food-scanner-capture-step");
+  const loadingEl = document.getElementById("food-scanner-loading");
+  const reviewEl = document.getElementById("food-scanner-review-step");
+  const footerEl = document.getElementById("food-scanner-footer");
+
+  if (captureEl) captureEl.classList.toggle("hidden", step !== "capture");
+  if (loadingEl) loadingEl.classList.toggle("hidden", step !== "loading");
+  if (reviewEl) reviewEl.classList.toggle("hidden", step !== "review");
+  if (footerEl) footerEl.classList.toggle("hidden", step !== "review");
+}
+
+function stopFoodCamera() {
+  foodCameraRequestSeq += 1;
+  if (foodCameraStream) {
+    foodCameraStream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch (e) {
+        console.warn("Error stopping camera track:", e);
+      }
+    });
+    foodCameraStream = null;
+  }
+  const video = document.getElementById("food-camera-video");
+  if (video) {
+    video.srcObject = null;
+  }
+}
+
+async function startFoodCamera(facingMode, deviceId) {
+  stopFoodCamera();
+  const reqId = ++foodCameraRequestSeq;
+  const fallbackEl = document.getElementById("food-camera-fallback");
+  const fallbackTextEl = document.getElementById("food-camera-fallback-text");
+  const video = document.getElementById("food-camera-video");
+  const switchBtn = document.getElementById("btn-switch-food-camera");
+  const captureBtn = document.getElementById("btn-capture-food");
+
+  if (fallbackEl) fallbackEl.classList.add("hidden");
+  if (captureBtn) captureBtn.disabled = false;
+
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
+    if (fallbackTextEl) {
+      fallbackTextEl.textContent = "Este navegador no soporta cámara en vivo. Podés elegir una foto desde tu galería.";
+    }
+    if (fallbackEl) fallbackEl.classList.remove("hidden");
+    if (captureBtn) captureBtn.disabled = true;
+    return;
+  }
+
+  try {
+    const requestedFacing = facingMode || foodCameraFacingMode || "environment";
+    const videoConstraints = deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 960 } }
+      : { facingMode: { ideal: requestedFacing }, width: { ideal: 1280 }, height: { ideal: 960 } };
+
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: videoConstraints,
+      audio: false,
+    });
+
+    const modal = document.getElementById("food-scanner-modal");
+    if (reqId !== foodCameraRequestSeq || !modal || modal.classList.contains("hidden")) {
+      stream.getTracks().forEach((track) => {
+        try { track.stop(); } catch (_) {}
+      });
+      return;
+    }
+
+    stopFoodCamera();
+    foodCameraStream = stream;
+    if (video) {
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+    }
+
+    if (typeof navigator.mediaDevices.enumerateDevices === "function") {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        foodCameraDevices = devices.filter((d) => d.kind === "videoinput");
+        if (switchBtn) {
+          switchBtn.classList.toggle("hidden", foodCameraDevices.length <= 1);
+        }
+      } catch (_) {
+        if (switchBtn) switchBtn.classList.add("hidden");
+      }
+    }
+  } catch (err) {
+    if (reqId !== foodCameraRequestSeq) return;
+    console.warn("Food camera error:", err);
+    if (fallbackTextEl) {
+      fallbackTextEl.textContent = "Permiso de cámara denegado o cámara no disponible. Podés elegir una imagen desde tu galería.";
+    }
+    if (fallbackEl) fallbackEl.classList.remove("hidden");
+    if (captureBtn) captureBtn.disabled = true;
+  }
+}
+
+function switchFoodCamera() {
+  if (foodCameraDevices.length > 1) {
+    foodCameraDeviceIndex = (foodCameraDeviceIndex + 1) % foodCameraDevices.length;
+    startFoodCamera(foodCameraFacingMode, foodCameraDevices[foodCameraDeviceIndex].deviceId);
+  } else {
+    foodCameraFacingMode = foodCameraFacingMode === "environment" ? "user" : "environment";
+    startFoodCamera(foodCameraFacingMode);
+  }
+}
+
+function triggerFoodGalleryPicker() {
+  const input = document.getElementById("food-gallery-input");
+  if (input) input.click();
+}
+
+function compressImageToJpegDataUrl(source, sourceWidth, sourceHeight) {
+  const width = Math.max(1, Number(sourceWidth) || 1);
+  const height = Math.max(1, Number(sourceHeight) || 1);
+  const maxDimension = 1024;
+  const scale = Math.min(1, maxDimension / Math.max(width, height));
+  const targetWidth = Math.max(1, Math.round(width * scale));
+  const targetHeight = Math.max(1, Math.round(height * scale));
+
+  const canvas = document.createElement("canvas");
+  canvas.width = targetWidth;
+  canvas.height = targetHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas no disponible");
+  ctx.drawImage(source, 0, 0, targetWidth, targetHeight);
+  return canvas.toDataURL("image/jpeg", 0.78);
+}
+
+function captureFoodFrame() {
+  const video = document.getElementById("food-camera-video");
+  if (!video || !video.videoWidth || !video.videoHeight) {
+    setScannerError("La cámara todavía se está inicializando. Intentá de nuevo o elegí una imagen de la galería.");
+    return;
+  }
+
+  const dataUrl = compressImageToJpegDataUrl(video, video.videoWidth, video.videoHeight);
+  stopFoodCamera();
+
+  const preNote = document.getElementById("food-pre-note-input")?.value?.trim() || "";
+  foodScannerState.compressedImage = dataUrl;
+  foodScannerState.userNote = preNote;
+  analyzeFoodImage(dataUrl, preNote);
+}
+
+function handleFoodGallerySelect(event) {
+  const file = event?.target?.files?.[0];
+  if (event?.target) event.target.value = "";
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const dataUrl = compressImageToJpegDataUrl(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      stopFoodCamera();
+      const preNote = document.getElementById("food-pre-note-input")?.value?.trim() || "";
+      foodScannerState.compressedImage = dataUrl;
+      foodScannerState.userNote = preNote;
+      analyzeFoodImage(dataUrl, preNote);
+    };
+    img.onerror = () => {
+      setScannerError("No se pudo leer la imagen seleccionada.");
+    };
+    img.src = String(reader.result || "");
+  };
+  reader.onerror = () => {
+    setScannerError("No se pudo cargar el archivo seleccionado.");
+  };
+  reader.readAsDataURL(file);
+}
+
+function getAnalyzeFoodEndpoint() {
+  const customUrl = getCloudApiBaseUrl();
+  if (customUrl) {
+    return `${customUrl.replace(/\/+$/, "")}/api/analyze-food`;
+  }
+  if (window.__CLOUD_API_URL__) {
+    return `${window.__CLOUD_API_URL__.replace(/\/+$/, "")}/api/analyze-food`;
+  }
+  const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+  if (
+    !isNative &&
+    typeof window !== "undefined" &&
+    window.location &&
+    /^https?:$/i.test(window.location.protocol) &&
+    window.location.origin !== "null"
+  ) {
+    return `${window.location.origin}/api/analyze-food`;
+  }
+  return null;
+}
+
+async function analyzeFoodImage(dataUrl, userNote = "") {
+  setScannerError("");
+  setFoodScannerStep("loading");
+
+  const endpoint = getAnalyzeFoodEndpoint();
+  if (!endpoint) {
+    setScannerError("No hay un servidor de análisis configurado. Podés cargar la comida manualmente.");
+    foodScannerState.items = foodScannerState.items.length ? foodScannerState.items : [createEmptyReviewItem()];
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+    return;
+  }
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ image: dataUrl, userNote }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const errMsg = data?.error || `No se pudo analizar la imagen (HTTP ${response.status}).`;
+      setScannerError(errMsg);
+      if (foodScannerState.items.length > 0) {
+        setFoodScannerStep("review");
+        renderFoodReviewModal();
+      } else {
+        setFoodScannerStep("capture");
+        startFoodCamera(foodCameraFacingMode);
+      }
+      return;
+    }
+
+    foodScannerState.mealName = data.mealName || "Comida escaneada";
+    foodScannerState.confidence = data.confidence || "media";
+    foodScannerState.briefNote = data.briefNote || "";
+    foodScannerState.userNote = userNote || "";
+    foodScannerState.items = Array.isArray(data.items)
+      ? data.items.map((item) => ({ ...item }))
+      : [];
+
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+  } catch (err) {
+    console.warn("analyzeFoodImage error:", err);
+    setScannerError("Error de conexión al analizar la imagen. Verificá tu conexión o cargala manualmente.");
+    if (foodScannerState.items.length > 0) {
+      setFoodScannerStep("review");
+      renderFoodReviewModal();
+    } else {
+      setFoodScannerStep("capture");
+      startFoodCamera(foodCameraFacingMode);
+    }
+  }
+}
+
+function reanalyzeCurrentFood() {
+  if (!foodScannerState.compressedImage) return;
+  const noteInput = document.getElementById("food-review-user-note");
+  const userNote = noteInput ? noteInput.value.trim() : "";
+  foodScannerState.userNote = userNote;
+  analyzeFoodImage(foodScannerState.compressedImage, userNote);
+}
+
+function createEmptyReviewItem() {
+  return {
+    id: `item-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: "",
+    estimatedGrams: 100,
+    baseGrams: 100,
+    calories: 0,
+    baseCalories: 0,
+    protein: 0,
+    baseProtein: 0,
+    carbs: 0,
+    baseCarbs: 0,
+    fat: 0,
+    baseFat: 0,
+  };
+}
+
+function inferDefaultMealTypeByHour() {
+  const hour = new Date().getHours();
+  if (hour >= 5 && hour < 11) return "Desayuno";
+  if (hour >= 11 && hour < 16) return "Almuerzo";
+  if (hour >= 16 && hour < 20) return "Merienda";
+  if (hour >= 20 || hour < 5) return "Cena";
+  return "Snack";
+}
+
+function openFoodScannerModal(mode = "camera") {
+  const modal = document.getElementById("food-scanner-modal");
+  if (!modal) return;
+  setScannerError("");
+
+  const preNoteInput = document.getElementById("food-pre-note-input");
+  if (preNoteInput) preNoteInput.value = "";
+
+  foodScannerState = {
+    mode,
+    editingMealId: null,
+    compressedImage: "",
+    mealName: mode === "manual" ? "" : "Comida escaneada",
+    mealType: inferDefaultMealTypeByHour(),
+    confidence: mode === "manual" ? "alta" : "media",
+    briefNote: "",
+    userNote: "",
+    items: mode === "manual" ? [createEmptyReviewItem()] : [],
+  };
+
+  const titleEl = document.getElementById("food-scanner-modal-title");
+  if (titleEl) {
+    titleEl.textContent = mode === "manual" ? "Agregar comida manual" : "Escanear comida";
+  }
+
+  modal.classList.remove("hidden");
+
+  if (mode === "manual") {
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+  } else {
+    setFoodScannerStep("capture");
+    startFoodCamera(foodCameraFacingMode);
+  }
+  safeCreateIcons();
+}
+
+function editNutritionMeal(mealId) {
+  const meal = (nutritionMeals || []).find((m) => m && m.id === mealId && !m.deleted);
+  if (!meal) return;
+
+  const modal = document.getElementById("food-scanner-modal");
+  if (!modal) return;
+  stopFoodCamera();
+  setScannerError("");
+
+  foodScannerState = {
+    mode: "edit",
+    editingMealId: meal.id,
+    compressedImage: "",
+    mealName: meal.mealName || "",
+    mealType: meal.mealType || "Almuerzo",
+    confidence: meal.confidence || "media",
+    briefNote: meal.briefNote || "",
+    userNote: meal.userNote || "",
+    items: Array.isArray(meal.items) && meal.items.length
+      ? meal.items.map((item) => ({ ...item }))
+      : [createEmptyReviewItem()],
+  };
+
+  const titleEl = document.getElementById("food-scanner-modal-title");
+  if (titleEl) titleEl.textContent = "Editar comida";
+
+  modal.classList.remove("hidden");
+  setFoodScannerStep("review");
+  renderFoodReviewModal();
+}
+
+function closeFoodScannerModal() {
+  stopFoodCamera();
+  const modal = document.getElementById("food-scanner-modal");
+  if (modal) modal.classList.add("hidden");
+  setScannerError("");
+}
+
+function updateFoodReviewTotalsUI() {
+  const totals = getNutritionCoreApi().calculateMealTotals(foodScannerState.items);
+  const calEl = document.getElementById("food-total-calories");
+  const proEl = document.getElementById("food-total-protein");
+  const carbEl = document.getElementById("food-total-carbs");
+  const fatEl = document.getElementById("food-total-fat");
+
+  if (calEl) calEl.textContent = `${Math.round(Number(totals.calories) || 0)} kcal`;
+  if (proEl) proEl.textContent = `${Number(totals.protein) || 0} g`;
+  if (carbEl) carbEl.textContent = `${Number(totals.carbs) || 0} g`;
+  if (fatEl) fatEl.textContent = `${Number(totals.fat) || 0} g`;
+}
+
+function renderFoodReviewModal() {
+  const previewEl = document.getElementById("food-review-preview");
+  if (previewEl) {
+    if (foodScannerState.compressedImage) {
+      previewEl.src = foodScannerState.compressedImage;
+      previewEl.classList.remove("hidden");
+    } else {
+      previewEl.src = "";
+      previewEl.classList.add("hidden");
+    }
+  }
+
+  const reanalyzeBox = document.getElementById("food-reanalyze-box");
+  if (reanalyzeBox) {
+    reanalyzeBox.classList.toggle("hidden", !foodScannerState.compressedImage);
+  }
+
+  const mealNameInput = document.getElementById("food-review-meal-name");
+  if (mealNameInput) mealNameInput.value = foodScannerState.mealName || "";
+
+  const mealTypeSelect = document.getElementById("food-review-meal-type");
+  if (mealTypeSelect) mealTypeSelect.value = foodScannerState.mealType || "Almuerzo";
+
+  const confEl = document.getElementById("food-review-confidence");
+  if (confEl) {
+    const conf = foodScannerState.confidence || "media";
+    confEl.textContent = `Confianza: ${conf}`;
+    confEl.className = `px-2 py-0.5 rounded border text-xs font-mono uppercase ${getConfidenceBadgeClasses(conf)}`;
+  }
+
+  const briefNoteEl = document.getElementById("food-review-brief-note");
+  if (briefNoteEl) briefNoteEl.textContent = foodScannerState.briefNote || "";
+
+  const userNoteInput = document.getElementById("food-review-user-note");
+  if (userNoteInput) userNoteInput.value = foodScannerState.userNote || "";
+
+  const listEl = document.getElementById("food-review-items-list");
+  if (listEl) {
+    listEl.innerHTML = foodScannerState.items
+      .map((item, idx) => `
+        <div data-item-index="${idx}" class="p-3 rounded-lg border border-slate-800 bg-slate-800 space-y-2.5">
+          <div class="flex items-center gap-2">
+            <input type="text" value="${escapeHTML(String(item.name || ""))}" placeholder="Nombre del alimento"
+              oninput="updateReviewItemName(${idx}, this.value)"
+              class="flex-1 px-2.5 py-1.5 text-sm" />
+            <div class="flex items-center gap-1">
+              <input type="number" min="0" step="1" value="${Number(item.estimatedGrams) || 0}"
+                oninput="updateReviewItemGrams(${idx}, this.value)"
+                aria-label="Gramos"
+                class="w-20 px-2 py-1.5 text-sm text-right tabular-nums" />
+              <span class="text-xs font-mono text-slate-400">g</span>
+            </div>
+            <button type="button" onclick="removeReviewItem(${idx})" aria-label="Quitar ítem"
+              class="p-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-red-500/40 text-red-400">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+          <div class="grid grid-cols-4 gap-2 text-xs">
+            <label class="flex flex-col gap-0.5 text-slate-400">
+              <span>kcal</span>
+              <input type="number" min="0" step="1" data-macro-field="calories" value="${Math.round(Number(item.calories) || 0)}"
+                oninput="updateReviewItemMacro(${idx}, 'calories', this.value)"
+                class="px-2 py-1 text-xs tabular-nums" />
+            </label>
+            <label class="flex flex-col gap-0.5 text-slate-400">
+              <span>Prot (g)</span>
+              <input type="number" min="0" step="0.1" data-macro-field="protein" value="${Number(item.protein) || 0}"
+                oninput="updateReviewItemMacro(${idx}, 'protein', this.value)"
+                class="px-2 py-1 text-xs tabular-nums" />
+            </label>
+            <label class="flex flex-col gap-0.5 text-slate-400">
+              <span>Carb (g)</span>
+              <input type="number" min="0" step="0.1" data-macro-field="carbs" value="${Number(item.carbs) || 0}"
+                oninput="updateReviewItemMacro(${idx}, 'carbs', this.value)"
+                class="px-2 py-1 text-xs tabular-nums" />
+            </label>
+            <label class="flex flex-col gap-0.5 text-slate-400">
+              <span>Grasa (g)</span>
+              <input type="number" min="0" step="0.1" data-macro-field="fat" value="${Number(item.fat) || 0}"
+                oninput="updateReviewItemMacro(${idx}, 'fat', this.value)"
+                class="px-2 py-1 text-xs tabular-nums" />
+            </label>
+          </div>
+        </div>
+      `)
+      .join("");
+  }
+
+  updateFoodReviewTotalsUI();
+  safeCreateIcons();
+}
+
+function updateReviewItemName(index, value) {
+  if (!foodScannerState.items[index]) return;
+  foodScannerState.items[index].name = value;
+}
+
+function updateReviewItemGrams(index, rawValue) {
+  const item = foodScannerState.items[index];
+  if (!item) return;
+  const grams = Math.max(0, Number(rawValue) || 0);
+  const recalculated = getNutritionCoreApi().recalculateItemByGrams(item, grams);
+  foodScannerState.items[index] = recalculated;
+
+  const row = document.querySelector(`#food-review-items-list [data-item-index="${index}"]`);
+  if (row) {
+    ["calories", "protein", "carbs", "fat"].forEach((field) => {
+      const input = row.querySelector(`input[data-macro-field="${field}"]`);
+      if (input) input.value = recalculated[field] ?? 0;
+    });
+  }
+  updateFoodReviewTotalsUI();
+}
+
+function updateReviewItemMacro(index, field, rawValue) {
+  const item = foodScannerState.items[index];
+  if (!item) return;
+  const value = Math.max(0, Number(rawValue) || 0);
+  item[field] = value;
+  item.baseGrams = Math.max(0, Number(item.estimatedGrams) || 0);
+  ["calories", "protein", "carbs", "fat"].forEach((k) => {
+    const bk = `base${k[0].toUpperCase()}${k.slice(1)}`;
+    item[bk] = Number(item[k]) || 0;
+  });
+  if (item.fiber !== undefined) {
+    item.baseFiber = Number(item.fiber) || 0;
+  }
+  updateFoodReviewTotalsUI();
+}
+
+function removeReviewItem(index) {
+  foodScannerState.items.splice(index, 1);
+  renderFoodReviewModal();
+}
+
+function addManualReviewItem() {
+  foodScannerState.items.push(createEmptyReviewItem());
+  renderFoodReviewModal();
+}
+
+function saveReviewedMeal() {
+  const core = getNutritionCoreApi();
+  const mealName = (document.getElementById("food-review-meal-name")?.value || "").trim() || "Comida registrada";
+  const mealType = document.getElementById("food-review-meal-type")?.value || "Almuerzo";
+  const userNote = (document.getElementById("food-review-user-note")?.value || foodScannerState.userNote || "").trim();
+
+  const cleanedItems = foodScannerState.items
+    .filter((item) => (item.name && item.name.trim()) || Number(item.calories) > 0)
+    .map((item, idx) => ({
+      ...item,
+      id: item.id || `item-${idx + 1}`,
+      name: (item.name || `Alimento ${idx + 1}`).trim(),
+      estimatedGrams: Math.max(0, Number(item.estimatedGrams) || 0),
+      calories: Math.round(Number(item.calories) || 0),
+      protein: Number(item.protein) || 0,
+      carbs: Number(item.carbs) || 0,
+      fat: Number(item.fat) || 0,
+    }));
+
+  if (cleanedItems.length === 0) {
+    setScannerError("Agregá al menos un alimento con nombre o calorías antes de guardar.");
+    return;
+  }
+
+  const activeUser = getNutritionActiveUser();
+  const nowIso = new Date().toISOString();
+  const existing = foodScannerState.editingMealId
+    ? nutritionMeals.find((m) => m && m.id === foodScannerState.editingMealId)
+    : null;
+
+  const meal = {
+    id: existing ? existing.id : `meal-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    userKey: existing ? existing.userKey : activeUser,
+    userId: existing ? existing.userId : getNutritionCloudUserId(activeUser),
+    dateKey: existing ? existing.dateKey : nutritionSelectedDate,
+    mealType,
+    mealName,
+    items: cleanedItems,
+    totals: core.calculateMealTotals(cleanedItems),
+    confidence: foodScannerState.confidence || "media",
+    briefNote: foodScannerState.briefNote || "",
+    userNote,
+    deleted: false,
+    createdAt: existing ? existing.createdAt : nowIso,
+    updatedAt: nowIso,
+  };
+
+  nutritionMeals = core.upsertMeal(nutritionMeals, meal);
+  saveNutritionStateLocal();
+  closeFoodScannerModal();
+  renderNutritionView();
+  saveToCloud();
+  showToast("check-circle-2", "text-emerald-400", "Comida guardada");
+}
+
+window.renderNutritionView = renderNutritionView;
+window.setNutritionActiveUser = setNutritionActiveUser;
+window.setNutritionDate = setNutritionDate;
+window.shiftNutritionDate = shiftNutritionDate;
+window.setNutritionDateToday = setNutritionDateToday;
+window.toggleNutritionGoalsEditor = toggleNutritionGoalsEditor;
+window.saveNutritionGoalsFromForm = saveNutritionGoalsFromForm;
+window.toggleNutritionMealDetails = toggleNutritionMealDetails;
+window.editNutritionMeal = editNutritionMeal;
+window.repeatNutritionMeal = repeatNutritionMeal;
+window.deleteNutritionMeal = deleteNutritionMeal;
+window.openFoodScannerModal = openFoodScannerModal;
+window.closeFoodScannerModal = closeFoodScannerModal;
+window.startFoodCamera = startFoodCamera;
+window.stopFoodCamera = stopFoodCamera;
+window.switchFoodCamera = switchFoodCamera;
+window.triggerFoodGalleryPicker = triggerFoodGalleryPicker;
+window.handleFoodGallerySelect = handleFoodGallerySelect;
+window.captureFoodFrame = captureFoodFrame;
+window.reanalyzeCurrentFood = reanalyzeCurrentFood;
+window.updateReviewItemName = updateReviewItemName;
+window.updateReviewItemGrams = updateReviewItemGrams;
+window.updateReviewItemMacro = updateReviewItemMacro;
+window.removeReviewItem = removeReviewItem;
+window.addManualReviewItem = addManualReviewItem;
+window.saveReviewedMeal = saveReviewedMeal;
+
+onReady(() => {
+  bindNutritionMealsListListener();
+});
 

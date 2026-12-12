@@ -52,7 +52,7 @@
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Vigor necesita acceso a la cámara para que puedas sacarte fotos al terminar tus entrenamientos y compartirlas en tus historias.</string>
+	<string>Vigor necesita acceso a la cámara para sacar fotos al terminar tus entrenamientos y escanear comidas para el análisis nutricional.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Vigor necesita acceso a tu galería para que puedas seleccionar fotos de tus entrenamientos y compartirlas.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

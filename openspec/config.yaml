@@ -1,0 +1,16 @@
+schema: spec-driven
+
+context: |
+  Stack: Vanilla JavaScript (CommonJS, Node.js 22), HTML, Tailwind CSS (local bundle), Lucide Icons, Capacitor 8 (Android/iOS), Supabase REST API, Cloudflare Pages (`www/` output).
+  Strict TDD is required for all changes using Node's built-in test runner (`npm test` -> `node --test`).
+  Web assets are built via `npm run build` (`node build.js`), copying static files into `www/`.
+  Keep `script.js` and `index.html` compatible with both standard web browsers (Cloudflare Pages / PWA) and Capacitor native shells (iOS/Android).
+
+strict_tdd: true
+
+apply:
+  test_command: "npm test"
+
+verify:
+  test_command: "npm test"
+  build_command: "npm run build"
