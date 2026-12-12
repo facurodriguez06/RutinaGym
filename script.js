@@ -456,6 +456,7 @@ function closeWhoTrainsModal() {
       const appContent = document.getElementById("app-content");
       if (appContent) {
         appContent.classList.remove("hidden");
+        appContent.classList.add("flex");
       }
     }, 250);
   }
@@ -522,6 +523,7 @@ function checkPromptWhoTrainsToday() {
     const appContent = document.getElementById("app-content");
     if (appContent) {
       appContent.classList.remove("hidden");
+      appContent.classList.add("flex");
     }
   }
   updateThemeColor();
@@ -2106,24 +2108,20 @@ let scrollPosition = 0;
 function toggleSidebar() {
   const sidebar = document.getElementById("sidebar");
   const overlay = document.getElementById("sidebar-overlay");
+  if (!sidebar || !overlay) return;
   const isOpen = !sidebar.classList.contains("-translate-x-full");
 
   if (isOpen) {
     sidebar.classList.add("-translate-x-full");
     overlay.classList.remove("opacity-100");
     setTimeout(() => overlay.classList.add("hidden"), 300);
-    // Unlock body scroll (restore position)
+    // Clear any stale body scroll locks so mobile PWA scrolling never sticks
     document.body.style.position = "";
     document.body.style.top = "";
     document.body.style.width = "";
-    window.scrollTo(0, scrollPosition);
+    document.body.style.overflow = "";
+    document.body.style.touchAction = "";
   } else {
-    // Save scroll position before locking
-    scrollPosition = window.pageYOffset;
-    document.body.style.position = "fixed";
-    document.body.style.top = `-${scrollPosition}px`;
-    document.body.style.width = "100%";
-
     overlay.classList.remove("hidden");
     setTimeout(() => overlay.classList.add("opacity-100"), 10);
     sidebar.classList.remove("-translate-x-full");
@@ -2132,6 +2130,8 @@ function toggleSidebar() {
 
 function navigateTo(view) {
   currentView = view;
+  const mainScroller = document.getElementById("main-scroll-container");
+  if (mainScroller) mainScroller.scrollTop = 0;
 
   // Hide all main views
   const viewIds = [

@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=6">
+    <link rel="stylesheet" href="styles.css?v=7">
 
     <style>
         /* Hide Number Input Spinners */
@@ -59,7 +59,7 @@
     <!-- Sidebar / Drawer -->
     <div id="sidebar-overlay" onclick="toggleSidebar()"
         class="fixed inset-0 bg-black/60 z-40 hidden backdrop-blur-sm transition-opacity opacity-0"></div>
-    <div id="app-content" class="hidden w-full h-full overflow-y-auto overflow-x-hidden flex-col relative">
+    <div id="app-content" class="hidden w-full h-full overflow-hidden flex-col relative">
 <aside id="sidebar"
         class="fixed top-0 left-0 w-64 h-[100dvh] bg-slate-900 border-r border-slate-800 z-50 transform -translate-x-full transition-transform duration-300 ease-out shadow-2xl">
         <div class="p-6 flex flex-col h-full overflow-y-auto">
@@ -199,10 +199,10 @@
         </div>
     </header>
 
-    <main class="flex flex-col max-w-5xl mx-auto px-4 py-6 md:py-8 w-full flex-1 overflow-y-auto overflow-x-hidden">
+    <main id="main-scroll-container" class="flex flex-col max-w-5xl mx-auto px-4 pt-6 md:pt-8 pb-[calc(5rem+env(safe-area-inset-bottom,16px))] w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
 
         <!-- ROUTINE VIEW -->
-        <div id="routine-view" class="flex flex-col md:flex-row gap-6">
+        <div id="routine-view" class="flex flex-col md:flex-row gap-6 shrink-0">
             <!-- Sidebar / Top Tabs -->
             <nav class="md:w-64 flex-shrink-0 animate-slide-up">
                 <div id="tabs-container"
@@ -320,7 +320,7 @@
         </div> <!-- Close Routine View -->
 
         <!-- STATS VIEW (CHARTS) -->
-        <div id="view-stats" class="hidden animate-fade-in pb-4 md:pb-8">
+        <div id="view-stats" class="hidden animate-fade-in pb-4 md:pb-8 shrink-0">
             <header class="mb-8 flex justify-between items-center">
                 <div>
                     <h1
@@ -341,7 +341,7 @@
         </div>
 
         <!-- ACHIEVEMENTS VIEW -->
-        <div id="view-achievements" class="hidden animate-fade-in pb-4 md:pb-8">
+        <div id="view-achievements" class="hidden animate-fade-in pb-4 md:pb-8 shrink-0">
             <header class="mb-8 flex justify-between items-center">
                 <div>
                     <h1
@@ -385,7 +385,7 @@
         </div>
 
         <!-- WATER VIEW (AquaFlow Dual) -->
-        <div id="view-water" class="hidden animate-slide-up pb-4">
+        <div id="view-water" class="hidden animate-slide-up pb-4 shrink-0">
             <!-- Canvas for Confetti -->
             <canvas id="confetti-canvas" class="fixed top-0 left-0 w-full h-full pointer-events-none z-50"></canvas>
 
@@ -576,7 +576,7 @@
         </div>
 
         <!-- HISTORY VIEW -->
-        <div id="history-view" class="hidden animate-slide-up">
+        <div id="history-view" class="hidden animate-slide-up shrink-0">
 
             <!-- Stats Cards -->
             <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
@@ -913,7 +913,7 @@
         </div>
 
         <!-- NUTRITION VIEW -->
-        <section id="view-nutrition" class="hidden animate-slide-up pb-8 space-y-6">
+        <section id="view-nutrition" class="hidden animate-slide-up pb-8 space-y-6 shrink-0">
             <!-- Header & Controls -->
             <div class="glass-panel rounded-xl p-5 flex flex-col gap-4">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -1281,7 +1281,7 @@
             </div>
 
             <!-- Stats Grid -->
-            <div class="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 min-h-0">
+            <div data-modal-scroll class="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 min-h-0">
                 <!-- Elapsed Time -->
                 <div class="bg-[var(--bg-panel-alt)] p-3.5 border border-[var(--border-strong)] rounded-xl flex items-center justify-between">
                     <div class="flex items-center gap-2.5">

@@ -702,6 +702,15 @@ html:not(.dark) #food-scanner-capture-step #btn-toggle-food-flash[aria-pressed="
   color: #09090b !important;
 }
 
+/* Smooth touch scrolling inside installed PWAs (iOS / Android standalone) */
+#main-scroll-container,
+#food-scanner-body,
+#workout-summary-modal [data-modal-scroll] {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
 input[type="date"] {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);

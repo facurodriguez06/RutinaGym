@@ -62,6 +62,10 @@ test("index.html renders flat precision nutrition view and food scanner modal wi
   const scannerModal = extractElementById(indexHtml, "food-scanner-modal");
   assert.ok(scannerModal.length > 0, "Expected #food-scanner-modal in index.html");
 
+  assert.match(indexHtml, /id=["']app-content["'][^>]*overflow-hidden[^>]*flex-col/, "Expected #app-content to use overflow-hidden flex-col");
+  assert.match(indexHtml, /id=["']main-scroll-container["'][^>]*min-h-0[^>]*overflow-y-auto/, "Expected #main-scroll-container to own vertical scrolling with min-h-0");
+  assert.match(viewNutrition, /^<section\b[^>]*\bshrink-0\b/i, "Expected #view-nutrition to use shrink-0 inside flex main container");
+
   const summaryModal = extractElementById(indexHtml, "workout-summary-modal");
   assert.ok(summaryModal.length > 0, "Expected #workout-summary-modal in index.html");
   assert.match(summaryModal, /100dvh/, "Expected responsive 100dvh height cap on #workout-summary-modal");
@@ -110,6 +114,7 @@ test("script.js wires view-nutrition, camera stream cleanup, 1024px JPEG compres
   assert.match(scriptJs, /data-action="repeat"/);
   assert.match(scriptJs, /data-action="delete"/);
   assert.equal(/onclick="(?:toggleNutritionMealDetails|editNutritionMeal|repeatNutritionMeal|deleteNutritionMeal)\(/.test(scriptJs), false, "Nutrition meal list must use delegated click listeners instead of inline onclick");
+  assert.match(scriptJs, /appContent\.classList\.add\(["']flex["']\)/, "Expected #app-content to get flex class when shown");
   assert.match(scriptJs, /foodCameraRequestSeq/);
   assert.match(scriptJs, /toggleFoodCameraFlash/);
   assert.match(scriptJs, /torch:\s*nextState/);
