@@ -20,6 +20,7 @@ function loadEnvFile(filePath) {
 loadEnvFile(path.join(__dirname, ".env"));
 
 const apiStateHandler = require("./api/state");
+const apiAnalyzeFoodHandler = require("./api/analyze-food");
 
 const rootDir = __dirname;
 const startPort = Number(process.env.PORT) || 3000;
@@ -66,35 +67,72 @@ function injectConfig(html) {
   );
 }
 
-const server = http.createServer((req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host}`);
+const BLOCKED_STATIC_FILES = new Set([
+  "server.js",
+  "build.js",
+  "package.json",
+  "package-lock.json",
+  "vercel.json",
+]);
 
-  if (req.method === "OPTIONS") {
-    return send(res, 204, "");
-  }
+function isBlockedStaticPath(pathname, filePath) {
+  const segments = pathname.split("/").filter(Boolean);
+  if (segments.some((seg) => seg.startsWith("."))) return true;
+  if (path.basename(filePath).startsWith(".")) return true;
+  const relPath = path.relative(rootDir, filePath).replace(/\\/g, "/");
+  if (!relPath || relPath.startsWith("..") || path.isAbsolute(relPath)) return true;
+  if (segments[0] === "api" || BLOCKED_STATIC_FILES.has(relPath)) return true;
+  return false;
+}
 
-  if (url.pathname === "/api/state") {
-    return apiStateHandler(req, res);
-  }
+function createRequestHandler() {
+  return (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
-  const target = url.pathname === "/" ? "/index.html" : url.pathname;
-  const filePath = path.join(rootDir, target);
-  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-    return send(res, 404, "Not found");
-  }
+    if (url.pathname === "/api/analyze-food") {
+      return apiAnalyzeFoodHandler(req, res);
+    }
 
-  const ext = path.extname(filePath).toLowerCase();
-  const contentType = contentTypes[ext] || "application/octet-stream";
+    if (req.method === "OPTIONS") {
+      return send(res, 204, "");
+    }
 
-  if (ext === ".html") {
-    const html = fs.readFileSync(filePath, "utf8");
+    if (url.pathname === "/api/state") {
+      return apiStateHandler(req, res);
+    }
+
+    let decodedPath;
+    try {
+      decodedPath = decodeURIComponent(url.pathname);
+    } catch (_) {
+      return send(res, 404, "Not found");
+    }
+
+    const target = decodedPath === "/" ? "/index.html" : path.posix.normalize(decodedPath);
+    const filePath = path.resolve(rootDir, "." + (target.startsWith("/") ? target : `/${target}`));
+    if (isBlockedStaticPath(target, filePath)) {
+      return send(res, 404, "Not found");
+    }
+
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      return send(res, 404, "Not found");
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const contentType = contentTypes[ext] || "application/octet-stream";
+
+    if (ext === ".html") {
+      const html = fs.readFileSync(filePath, "utf8");
+      res.writeHead(200, { "Content-Type": contentType });
+      return res.end(injectConfig(html));
+    }
+
     res.writeHead(200, { "Content-Type": contentType });
-    return res.end(injectConfig(html));
-  }
+    fs.createReadStream(filePath).pipe(res);
+  };
+}
 
-  res.writeHead(200, { "Content-Type": contentType });
-  fs.createReadStream(filePath).pipe(res);
-});
+const server = http.createServer(createRequestHandler());
 
 function listen(port) {
   activePort = port;
@@ -115,4 +153,8 @@ function listen(port) {
   });
 }
 
-listen(startPort);
+if (require.main === module) {
+  listen(startPort);
+}
+
+module.exports = { createRequestHandler, isBlockedStaticPath };

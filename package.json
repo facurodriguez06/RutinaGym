@@ -4,7 +4,7 @@
   "description": "",
   "main": "recovery_script.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test",
     "build": "node build.js",
     "start": "node server.js",
     "cap:sync": "npm run build && npx cap sync",

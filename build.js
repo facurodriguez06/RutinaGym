@@ -4,6 +4,7 @@ const path = require('path');
 const filesToCopy = [
   'index.html',
   'script.js',
+  'nutrition-core.js',
   'styles.css',
   'manifest.json',
   'favicon.svg',
