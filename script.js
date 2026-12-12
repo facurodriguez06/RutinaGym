@@ -7107,17 +7107,17 @@ function updateGamificationUI() {
 
     if (showFacu) {
       html += `
-            <div class="flex flex-col md:flex-row items-center justify-center md:justify-start gap-1 md:gap-3 bg-slate-800/80 px-2 md:px-4 py-2 md:py-2 rounded-xl border border-blue-500/30 shadow-sm transition-transform active:scale-95 cursor-pointer w-full md:w-auto" onclick="openShopModal('facu')">
+            <div class="flex flex-col md:flex-row items-center justify-center md:justify-start gap-1 md:gap-3 bg-[var(--bg-panel-alt)] px-2 md:px-4 py-2 md:py-2 rounded-xl border border-blue-500/30 shadow-sm transition-transform active:scale-95 cursor-pointer w-full md:w-auto" onclick="openShopModal('facu')">
                 <span class="text-[10px] font-bold text-blue-400 uppercase tracking-widest md:min-w-[30px]">FACU</span>
                 <div class="flex items-center gap-2 md:gap-3">
                     <div class="flex items-center gap-1.5">
-                        <i data-lucide="flame" class="w-3.5 h-3.5 ${gamification.facu.streak > 0 ? "text-orange-500 fill-orange-500" : "text-slate-600"}"></i>
-                        <span class="text-sm font-bold text-slate-200">${gamification.facu.streak}</span>
+                        <i data-lucide="flame" class="w-3.5 h-3.5 ${gamification.facu.streak > 0 ? "text-orange-500 fill-orange-500" : "text-[var(--text-dim)]"}"></i>
+                        <span class="text-sm font-bold text-[var(--text-main)]">${gamification.facu.streak}</span>
                     </div>
-                    <div class="w-px h-3 bg-slate-600"></div>
+                    <div class="w-px h-3 bg-[var(--border-strong)]"></div>
                     <div class="flex items-center gap-1.5">
                         <i data-lucide="gem" class="w-3.5 h-3.5 text-emerald-400"></i>
-                        <span class="text-sm font-bold text-slate-200">${gamification.facu.points}</span>
+                        <span class="text-sm font-bold text-[var(--text-main)]">${gamification.facu.points}</span>
                     </div>
                     <div class="flex items-center gap-0.5">
                         <i data-lucide="shield-check" class="w-3.5 h-3.5 ml-1 ${gamification.facu.freezes > 0 ? "text-cyan-400" : "text-slate-400 opacity-50"}"></i>
@@ -7129,17 +7129,17 @@ function updateGamificationUI() {
 
     if (showAlma) {
       html += `
-            <div class="flex flex-col md:flex-row items-center justify-center md:justify-start gap-1 md:gap-3 bg-slate-800/80 px-2 md:px-4 py-2 md:py-2 rounded-xl border border-pink-500/30 shadow-sm transition-transform active:scale-95 cursor-pointer w-full md:w-auto" onclick="openShopModal('alma')">
+            <div class="flex flex-col md:flex-row items-center justify-center md:justify-start gap-1 md:gap-3 bg-[var(--bg-panel-alt)] px-2 md:px-4 py-2 md:py-2 rounded-xl border border-pink-500/30 shadow-sm transition-transform active:scale-95 cursor-pointer w-full md:w-auto" onclick="openShopModal('alma')">
                 <span class="text-[10px] font-bold text-pink-400 uppercase tracking-widest md:min-w-[30px]">ALMA</span>
                 <div class="flex items-center gap-2 md:gap-3">
                     <div class="flex items-center gap-1.5">
-                        <i data-lucide="flame" class="w-3.5 h-3.5 ${gamification.alma.streak > 0 ? "text-orange-500 fill-orange-500" : "text-slate-600"}"></i>
-                        <span class="text-sm font-bold text-slate-200">${gamification.alma.streak}</span>
+                        <i data-lucide="flame" class="w-3.5 h-3.5 ${gamification.alma.streak > 0 ? "text-orange-500 fill-orange-500" : "text-[var(--text-dim)]"}"></i>
+                        <span class="text-sm font-bold text-[var(--text-main)]">${gamification.alma.streak}</span>
                     </div>
-                    <div class="w-px h-3 bg-slate-600"></div>
+                    <div class="w-px h-3 bg-[var(--border-strong)]"></div>
                     <div class="flex items-center gap-1.5">
                         <i data-lucide="gem" class="w-3.5 h-3.5 text-emerald-400"></i>
-                        <span class="text-sm font-bold text-slate-200">${gamification.alma.points}</span>
+                        <span class="text-sm font-bold text-[var(--text-main)]">${gamification.alma.points}</span>
                     </div>
                     <div class="flex items-center gap-0.5">
                         <i data-lucide="shield-check" class="w-3.5 h-3.5 ml-1 ${gamification.alma.freezes > 0 ? "text-cyan-400" : "text-slate-400 opacity-50"}"></i>
@@ -10305,10 +10305,10 @@ function renderNutritionView() {
     bindNutritionMealsListListener();
     if (!summary.meals.length) {
       listEl.innerHTML = `
-        <div class="p-6 rounded-lg border border-dashed border-slate-800 bg-slate-800 text-center space-y-2">
-          <i data-lucide="utensils" class="w-6 h-6 text-slate-500 mx-auto"></i>
-          <p class="text-sm font-medium text-slate-300">Sin comidas registradas en esta fecha</p>
-          <p class="text-xs text-slate-400">Escaneá un plato con la cámara o cargalo manualmente.</p>
+        <div class="p-6 rounded-lg border border-dashed border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-center space-y-2">
+          <i data-lucide="utensils" class="w-6 h-6 text-[var(--text-dim)] mx-auto"></i>
+          <p class="text-sm font-medium text-[var(--text-main)]">Sin comidas registradas en esta fecha</p>
+          <p class="text-xs text-[var(--text-dim)]">Escaneá un plato con la cámara o cargalo manualmente.</p>
         </div>
       `;
     } else {
@@ -10325,19 +10325,19 @@ function renderNutritionView() {
           const noteText = meal.briefNote || meal.userNote || "";
 
           return `
-            <article class="rounded-lg border border-slate-800 bg-slate-800 p-4 space-y-3">
+            <article class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] p-4 space-y-3">
               <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <button type="button" data-action="toggle" data-meal-id="${safeId}" class="text-left flex-1 space-y-1.5">
                   <div class="flex flex-wrap items-center gap-2">
-                    <span class="px-2 py-0.5 rounded border border-slate-800 bg-slate-900 text-[11px] font-mono uppercase text-slate-300">${safeType}</span>
+                    <span class="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-panel)] text-[11px] font-mono uppercase text-[var(--text-main)]">${safeType}</span>
                     <span class="px-2 py-0.5 rounded border text-[11px] font-mono uppercase ${getConfidenceBadgeClasses(confidence)}">Confianza: ${safeConfidence}</span>
                   </div>
                   <div class="flex items-center gap-2">
-                    <h4 class="text-sm font-bold text-slate-100">${safeName}</h4>
-                    <i data-lucide="${isExpanded ? "chevron-up" : "chevron-down"}" class="w-4 h-4 text-slate-400"></i>
+                    <h4 class="text-sm font-bold text-[var(--text-main)]">${safeName}</h4>
+                    <i data-lucide="${isExpanded ? "chevron-up" : "chevron-down"}" class="w-4 h-4 text-[var(--text-dim)]"></i>
                   </div>
-                  <div class="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums font-mono">
-                    <span class="text-slate-200 font-semibold">${Math.round(Number(mealTotals.calories) || 0)} kcal</span>
+                  <div class="flex flex-wrap items-center gap-3 text-xs text-[var(--text-dim)] tabular-nums font-mono">
+                    <span class="text-[var(--text-main)] font-semibold">${Math.round(Number(mealTotals.calories) || 0)} kcal</span>
                     <span>P ${Number(mealTotals.protein) || 0} g</span>
                     <span>C ${Number(mealTotals.carbs) || 0} g</span>
                     <span>G ${Number(mealTotals.fat) || 0} g</span>
@@ -10346,30 +10346,30 @@ function renderNutritionView() {
 
                 <div class="flex flex-wrap items-center gap-1.5">
                   <button type="button" data-action="edit" data-meal-id="${safeId}"
-                    class="px-2.5 py-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-[#3f3f46] text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    class="px-2.5 py-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
                     <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                     <span>Ver / Editar</span>
                   </button>
                   <button type="button" data-action="repeat" data-meal-id="${safeId}"
-                    class="px-2.5 py-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-[#3f3f46] text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    class="px-2.5 py-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
                     <i data-lucide="copy" class="w-3.5 h-3.5"></i>
                     <span>Repetir comida</span>
                   </button>
                   <button type="button" data-action="delete" data-meal-id="${safeId}" aria-label="Eliminar comida"
-                    class="p-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-red-500/40 text-red-400">
+                    class="p-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-red-500/40 text-red-400">
                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                   </button>
                 </div>
               </div>
 
               ${isExpanded ? `
-                <div class="pt-3 border-t border-slate-800 space-y-2">
-                  ${noteText ? `<p class="text-xs text-slate-400">${escapeHTML(String(noteText))}</p>` : ""}
+                <div class="pt-3 border-t border-[var(--border-strong)] space-y-2">
+                  ${noteText ? `<p class="text-xs text-[var(--text-dim)]">${escapeHTML(String(noteText))}</p>` : ""}
                   <div class="space-y-1.5">
                     ${items.map((item) => `
-                      <div class="flex items-center justify-between gap-2 text-xs py-1 px-2.5 rounded bg-slate-900 border border-slate-800">
-                        <span class="text-slate-200 truncate">${escapeHTML(String(item.name || "Alimento"))} (${Number(item.estimatedGrams) || 0} g)</span>
-                        <span class="text-slate-400 font-mono tabular-nums flex-shrink-0">
+                      <div class="flex items-center justify-between gap-2 text-xs py-1 px-2.5 rounded bg-[var(--bg-panel)] border border-[var(--border-strong)]">
+                        <span class="text-[var(--text-main)] truncate">${escapeHTML(String(item.name || "Alimento"))} (${Number(item.estimatedGrams) || 0} g)</span>
+                        <span class="text-[var(--text-dim)] font-mono tabular-nums flex-shrink-0">
                           ${Math.round(Number(item.calories) || 0)} kcal · P ${Number(item.protein) || 0}g · C ${Number(item.carbs) || 0}g · G ${Number(item.fat) || 0}g
                         </span>
                       </div>
@@ -10855,7 +10855,7 @@ function renderFoodReviewModal() {
   if (listEl) {
     listEl.innerHTML = foodScannerState.items
       .map((item, idx) => `
-        <div data-item-index="${idx}" class="p-3 rounded-lg border border-slate-800 bg-slate-800 space-y-2.5">
+        <div data-item-index="${idx}" class="p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2.5">
           <div class="flex items-center gap-2">
             <input type="text" value="${escapeHTML(String(item.name || ""))}" placeholder="Nombre del alimento"
               oninput="updateReviewItemName(${idx}, this.value)"
@@ -10865,33 +10865,33 @@ function renderFoodReviewModal() {
                 oninput="updateReviewItemGrams(${idx}, this.value)"
                 aria-label="Gramos"
                 class="w-20 px-2 py-1.5 text-sm text-right tabular-nums" />
-              <span class="text-xs font-mono text-slate-400">g</span>
+              <span class="text-xs font-mono text-[var(--text-dim)]">g</span>
             </div>
             <button type="button" onclick="removeReviewItem(${idx})" aria-label="Quitar ítem"
-              class="p-1.5 rounded-md border border-slate-800 bg-slate-900 hover:border-red-500/40 text-red-400">
+              class="p-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-red-500/40 text-red-400">
               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
             </button>
           </div>
           <div class="grid grid-cols-4 gap-2 text-xs">
-            <label class="flex flex-col gap-0.5 text-slate-400">
+            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
               <span>kcal</span>
               <input type="number" min="0" step="1" data-macro-field="calories" value="${Math.round(Number(item.calories) || 0)}"
                 oninput="updateReviewItemMacro(${idx}, 'calories', this.value)"
                 class="px-2 py-1 text-xs tabular-nums" />
             </label>
-            <label class="flex flex-col gap-0.5 text-slate-400">
+            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
               <span>Prot (g)</span>
               <input type="number" min="0" step="0.1" data-macro-field="protein" value="${Number(item.protein) || 0}"
                 oninput="updateReviewItemMacro(${idx}, 'protein', this.value)"
                 class="px-2 py-1 text-xs tabular-nums" />
             </label>
-            <label class="flex flex-col gap-0.5 text-slate-400">
+            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
               <span>Carb (g)</span>
               <input type="number" min="0" step="0.1" data-macro-field="carbs" value="${Number(item.carbs) || 0}"
                 oninput="updateReviewItemMacro(${idx}, 'carbs', this.value)"
                 class="px-2 py-1 text-xs tabular-nums" />
             </label>
-            <label class="flex flex-col gap-0.5 text-slate-400">
+            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
               <span>Grasa (g)</span>
               <input type="number" min="0" step="0.1" data-macro-field="fat" value="${Number(item.fat) || 0}"
                 oninput="updateReviewItemMacro(${idx}, 'fat', this.value)"

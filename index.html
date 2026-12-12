@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=3">
+    <link rel="stylesheet" href="styles.css?v=4">
 
     <style>
         /* Hide Number Input Spinners */
@@ -154,7 +154,7 @@
 
     <!-- Header -->
     <header id="main-header"
-        class="bg-slate-900 border-b border-slate-800 sticky top-0 z-20 shadow-lg header-safe-area transform-gpu">
+        class="bg-slate-900 border-b border-slate-800 sticky top-0 z-20 shrink-0 shadow-lg header-safe-area transform-gpu">
         <div class="max-w-5xl mx-auto px-4 relative">
             <!-- Top Row: Title & Date -->
             <div class="flex items-center justify-between min-h-[50px]">
@@ -919,12 +919,12 @@
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
                         <div class="flex items-center gap-2.5">
-                            <div class="w-9 h-9 rounded-lg bg-slate-800 border border-slate-800 flex items-center justify-center text-[var(--accent-vigor)]">
+                            <div class="w-9 h-9 rounded-lg bg-[var(--bg-panel-alt)] border border-[var(--border-strong)] flex items-center justify-center text-[var(--accent-vigor)]">
                                 <i data-lucide="utensils" class="w-5 h-5"></i>
                             </div>
                             <div>
-                                <h2 class="text-xl font-bold text-slate-100 leading-tight">Nutrición</h2>
-                                <p class="text-xs text-slate-400">Escáner de platos y registro diario de macronutrientes</p>
+                                <h2 class="text-xl font-bold text-[var(--text-main)] leading-tight">Nutrición</h2>
+                                <p class="text-xs text-[var(--text-dim)]">Escáner de platos y registro diario de macronutrientes</p>
                             </div>
                         </div>
                     </div>
@@ -932,11 +932,11 @@
                     <!-- User Indicator / Switcher -->
                     <div class="flex items-center gap-2 self-start sm:self-auto">
                         <span id="nutrition-active-user-badge"
-                            class="px-2.5 py-1 rounded-md border border-slate-800 bg-slate-800 text-xs font-mono uppercase tracking-wider text-slate-300">
+                            class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-mono uppercase tracking-wider text-[var(--text-main)]">
                             Facu
                         </span>
                         <div id="nutrition-user-switcher"
-                            class="flex items-center gap-1 p-1 rounded-lg border border-slate-800 bg-slate-800">
+                            class="flex items-center gap-1 p-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)]">
                             <button type="button" data-nutrition-user="facu" onclick="setNutritionActiveUser('facu')"
                                 class="px-3 py-1 rounded-md text-xs font-semibold transition-colors">
                                 Facu
@@ -950,20 +950,20 @@
                 </div>
 
                 <!-- Date Picker & Main Actions -->
-                <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pt-3 border-t border-slate-800">
+                <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pt-3 border-t border-[var(--border-strong)]">
                     <div class="flex items-center gap-2 flex-wrap">
                         <button type="button" onclick="shiftNutritionDate(-1)" aria-label="Día anterior"
-                            class="p-2 rounded-lg border border-slate-800 bg-slate-800 text-slate-300 hover:border-[#3f3f46] hover:text-white">
+                            class="p-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[var(--text-main)] hover:border-[var(--border-hover)]">
                             <i data-lucide="chevron-left" class="w-4 h-4"></i>
                         </button>
                         <input type="date" id="nutrition-date-picker" onchange="setNutritionDate(this.value)"
                             class="px-3 py-1.5 text-xs font-mono tabular-nums" />
                         <button type="button" onclick="shiftNutritionDate(1)" aria-label="Día siguiente"
-                            class="p-2 rounded-lg border border-slate-800 bg-slate-800 text-slate-300 hover:border-[#3f3f46] hover:text-white">
+                            class="p-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[var(--text-main)] hover:border-[var(--border-hover)]">
                             <i data-lucide="chevron-right" class="w-4 h-4"></i>
                         </button>
                         <button type="button" onclick="setNutritionDateToday()"
-                            class="px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-800 text-xs font-semibold text-slate-300 hover:border-[#3f3f46] hover:text-white">
+                            class="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-main)] hover:border-[var(--border-hover)]">
                             Hoy
                         </button>
                     </div>
@@ -975,7 +975,7 @@
                             <span>Escanear comida</span>
                         </button>
                         <button type="button" onclick="openFoodScannerModal('manual')"
-                            class="px-4 py-2 rounded-lg border border-slate-800 bg-slate-800 hover:border-[#3f3f46] text-slate-200 text-sm font-semibold flex items-center gap-2">
+                            class="px-4 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
                             <i data-lucide="plus" class="w-4 h-4"></i>
                             <span>Agregar manual</span>
                         </button>
@@ -987,15 +987,15 @@
             <div class="glass-panel rounded-xl p-5 space-y-5">
                 <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                     <div>
-                        <span class="text-[11px] font-mono uppercase tracking-wider text-slate-400">Balance calórico diario</span>
+                        <span class="text-[11px] font-mono uppercase tracking-wider text-[var(--text-dim)]">Balance calórico diario</span>
                         <div class="flex items-baseline gap-2 mt-1">
-                            <span id="nutrition-consumed-kcal" class="text-3xl font-bold text-slate-100 tabular-nums">0</span>
-                            <span class="text-sm text-slate-400 tabular-nums">/ <span id="nutrition-goal-kcal">2200</span> kcal</span>
+                            <span id="nutrition-consumed-kcal" class="text-3xl font-bold text-[var(--text-main)] tabular-nums">0</span>
+                            <span class="text-sm text-[var(--text-dim)] tabular-nums">/ <span id="nutrition-goal-kcal">2200</span> kcal</span>
                         </div>
-                        <p id="nutrition-remaining-kcal" class="text-xs text-slate-400 mt-1 tabular-nums">Restan 2200 kcal</p>
+                        <p id="nutrition-remaining-kcal" class="text-xs text-[var(--text-dim)] mt-1 tabular-nums">Restan 2200 kcal</p>
                     </div>
                     <button type="button" onclick="toggleNutritionGoalsEditor()"
-                        class="self-start px-3 py-1.5 rounded-lg border border-slate-800 bg-slate-800 hover:border-[#3f3f46] text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        class="self-start px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
                         <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
                         <span>Editar objetivos</span>
                     </button>
@@ -1007,24 +1007,24 @@
                 </div>
 
                 <!-- Inline Goal Editor -->
-                <div id="nutrition-goals-editor" class="hidden p-4 rounded-lg border border-slate-800 bg-slate-800 space-y-3">
+                <div id="nutrition-goals-editor" class="hidden p-4 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-3">
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                        <label class="flex flex-col gap-1 text-xs text-slate-400">
+                        <label class="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
                             <span>Calorías (kcal)</span>
                             <input type="number" id="nutrition-goal-input-calories" min="500" max="10000" step="10"
                                 class="px-2.5 py-1.5 text-sm tabular-nums" />
                         </label>
-                        <label class="flex flex-col gap-1 text-xs text-slate-400">
+                        <label class="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
                             <span>Proteínas (g)</span>
                             <input type="number" id="nutrition-goal-input-protein" min="0" max="600" step="1"
                                 class="px-2.5 py-1.5 text-sm tabular-nums" />
                         </label>
-                        <label class="flex flex-col gap-1 text-xs text-slate-400">
+                        <label class="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
                             <span>Carbohidratos (g)</span>
                             <input type="number" id="nutrition-goal-input-carbs" min="0" max="1000" step="1"
                                 class="px-2.5 py-1.5 text-sm tabular-nums" />
                         </label>
-                        <label class="flex flex-col gap-1 text-xs text-slate-400">
+                        <label class="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
                             <span>Grasas (g)</span>
                             <input type="number" id="nutrition-goal-input-fat" min="0" max="400" step="1"
                                 class="px-2.5 py-1.5 text-sm tabular-nums" />
@@ -1032,7 +1032,7 @@
                     </div>
                     <div class="flex items-center justify-end gap-2">
                         <button type="button" onclick="toggleNutritionGoalsEditor(false)"
-                            class="px-3 py-1.5 rounded-lg border border-slate-800 text-xs font-semibold text-slate-400 hover:text-white">
+                            class="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-dim)] hover:text-[var(--text-main)]">
                             Cancelar
                         </button>
                         <button type="button" onclick="saveNutritionGoalsFromForm()"
@@ -1043,11 +1043,11 @@
                 </div>
 
                 <!-- Macros Progress Bars -->
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[var(--border-strong)]">
                     <div class="space-y-1.5">
                         <div class="flex items-center justify-between text-xs">
-                            <span class="font-semibold text-slate-300">Proteínas</span>
-                            <span id="nutrition-protein-text" class="text-slate-400 tabular-nums">0 / 150 g</span>
+                            <span class="font-semibold text-[var(--text-main)]">Proteínas</span>
+                            <span id="nutrition-protein-text" class="text-[var(--text-dim)] tabular-nums">0 / 150 g</span>
                         </div>
                         <div class="nutrition-bar-track">
                             <div id="nutrition-protein-bar" class="nutrition-bar-fill bg-sky-500" style="width: 0%"></div>
@@ -1055,8 +1055,8 @@
                     </div>
                     <div class="space-y-1.5">
                         <div class="flex items-center justify-between text-xs">
-                            <span class="font-semibold text-slate-300">Carbohidratos</span>
-                            <span id="nutrition-carbs-text" class="text-slate-400 tabular-nums">0 / 240 g</span>
+                            <span class="font-semibold text-[var(--text-main)]">Carbohidratos</span>
+                            <span id="nutrition-carbs-text" class="text-[var(--text-dim)] tabular-nums">0 / 240 g</span>
                         </div>
                         <div class="nutrition-bar-track">
                             <div id="nutrition-carbs-bar" class="nutrition-bar-fill bg-amber-500" style="width: 0%"></div>
@@ -1064,8 +1064,8 @@
                     </div>
                     <div class="space-y-1.5">
                         <div class="flex items-center justify-between text-xs">
-                            <span class="font-semibold text-slate-300">Grasas</span>
-                            <span id="nutrition-fat-text" class="text-slate-400 tabular-nums">0 / 70 g</span>
+                            <span class="font-semibold text-[var(--text-main)]">Grasas</span>
+                            <span id="nutrition-fat-text" class="text-[var(--text-dim)] tabular-nums">0 / 70 g</span>
                         </div>
                         <div class="nutrition-bar-track">
                             <div id="nutrition-fat-bar" class="nutrition-bar-fill bg-pink-500" style="width: 0%"></div>
@@ -1077,8 +1077,8 @@
             <!-- Meal History List -->
             <div class="glass-panel rounded-xl p-5 space-y-4">
                 <div class="flex items-center justify-between">
-                    <h3 class="text-base font-bold text-slate-100">Comidas del día</h3>
-                    <span id="nutrition-meal-count" class="text-xs font-mono tabular-nums text-slate-400">0 registros</span>
+                    <h3 class="text-base font-bold text-[var(--text-main)]">Comidas del día</h3>
+                    <span id="nutrition-meal-count" class="text-xs font-mono tabular-nums text-[var(--text-dim)]">0 registros</span>
                 </div>
                 <div id="nutrition-meals-list" class="space-y-3"></div>
             </div>
@@ -2091,15 +2091,15 @@
     <!-- Food Scanner & Meal Editor Modal -->
     <div id="food-scanner-modal"
         class="fixed inset-0 z-[75] hidden items-center justify-center p-4">
-        <div class="bg-slate-900 border border-slate-800 rounded-xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
             <!-- Modal Header -->
-            <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+            <div class="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between">
                 <div class="flex items-center gap-2.5">
                     <i data-lucide="scan-line" class="w-5 h-5 text-[var(--accent-vigor)]"></i>
-                    <h3 id="food-scanner-modal-title" class="text-base font-bold text-slate-100">Escanear comida</h3>
+                    <h3 id="food-scanner-modal-title" class="text-base font-bold text-[var(--text-main)]">Escanear comida</h3>
                 </div>
                 <button type="button" onclick="closeFoodScannerModal()" aria-label="Cerrar escáner"
-                    class="p-1.5 rounded-lg border border-slate-800 bg-slate-800 text-slate-400 hover:text-white">
+                    class="p-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[var(--text-dim)] hover:text-[var(--text-main)]">
                     <i data-lucide="x" class="w-4 h-4"></i>
                 </button>
             </div>
@@ -2115,7 +2115,7 @@
 
                 <!-- Step 1: Live Camera Capture -->
                 <div id="food-scanner-capture-step" class="space-y-4">
-                    <div class="relative w-full aspect-[4/3] bg-black rounded-lg overflow-hidden border border-slate-800 flex items-center justify-center">
+                    <div class="relative w-full aspect-[4/3] bg-black rounded-lg overflow-hidden border border-[var(--border-strong)] flex items-center justify-center">
                         <video id="food-camera-video" class="w-full h-full object-cover" playsinline muted autoplay></video>
 
                         <!-- Flat Framing Guide -->
@@ -2128,9 +2128,9 @@
 
                         <!-- Permission Denied / Unavailable Fallback -->
                         <div id="food-camera-fallback"
-                            class="hidden absolute inset-0 bg-slate-900 p-6 flex flex-col items-center justify-center text-center gap-3">
-                            <i data-lucide="camera-off" class="w-8 h-8 text-slate-400"></i>
-                            <p id="food-camera-fallback-text" class="text-sm text-slate-300 max-w-sm">
+                            class="hidden absolute inset-0 bg-[var(--bg-panel)] p-6 flex flex-col items-center justify-center text-center gap-3">
+                            <i data-lucide="camera-off" class="w-8 h-8 text-[var(--text-dim)]"></i>
+                            <p id="food-camera-fallback-text" class="text-sm text-[var(--text-main)] max-w-sm">
                                 No se pudo acceder a la cámara. Podés elegir una foto desde tu galería o cargar la comida manualmente.
                             </p>
                             <button type="button" onclick="triggerFoodGalleryPicker()"
@@ -2142,7 +2142,7 @@
                     </div>
 
                     <div>
-                        <label for="food-pre-note-input" class="block text-xs text-slate-400 mb-1">
+                        <label for="food-pre-note-input" class="block text-xs text-[var(--text-dim)] mb-1">
                             Contexto opcional antes de analizar
                         </label>
                         <input type="text" id="food-pre-note-input"
@@ -2157,12 +2157,12 @@
                             <span>Capturar</span>
                         </button>
                         <button type="button" id="btn-switch-food-camera" onclick="switchFoodCamera()"
-                            class="hidden px-3.5 py-2.5 rounded-lg border border-slate-800 bg-slate-800 hover:border-[#3f3f46] text-slate-200 text-sm font-semibold flex items-center gap-2">
+                            class="hidden px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
                             <i data-lucide="refresh-cw" class="w-4 h-4"></i>
                             <span>Cambiar cámara</span>
                         </button>
                         <button type="button" onclick="triggerFoodGalleryPicker()"
-                            class="px-3.5 py-2.5 rounded-lg border border-slate-800 bg-slate-800 hover:border-[#3f3f46] text-slate-200 text-sm font-semibold flex items-center gap-2">
+                            class="px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
                             <i data-lucide="image" class="w-4 h-4"></i>
                             <span>Elegir de galería</span>
                         </button>
@@ -2174,23 +2174,23 @@
                 <!-- Loading State -->
                 <div id="food-scanner-loading" class="hidden py-10 flex flex-col items-center justify-center gap-3 text-center">
                     <i data-lucide="loader-2" class="w-8 h-8 text-[var(--accent-vigor)] animate-spin"></i>
-                    <p class="text-sm font-semibold text-slate-200">Analizando plato con IA...</p>
-                    <p class="text-xs text-slate-400">Estimando alimentos, gramos y macronutrientes</p>
+                    <p class="text-sm font-semibold text-[var(--text-main)]">Analizando plato con IA...</p>
+                    <p class="text-xs text-[var(--text-dim)]">Estimando alimentos, gramos y macronutrientes</p>
                 </div>
 
                 <!-- Step 2: Review & Edit Meal -->
                 <div id="food-scanner-review-step" class="hidden space-y-4">
                     <div class="flex flex-col sm:flex-row gap-4 items-start">
                         <img id="food-review-preview" src="" alt="Vista previa del plato"
-                            class="hidden w-24 h-24 object-cover rounded-lg border border-slate-800 flex-shrink-0" />
+                            class="hidden w-24 h-24 object-cover rounded-lg border border-[var(--border-strong)] flex-shrink-0" />
                         <div class="flex-1 w-full space-y-3">
                             <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                <label class="sm:col-span-2 flex flex-col gap-1 text-xs text-slate-400">
+                                <label class="sm:col-span-2 flex flex-col gap-1 text-xs text-[var(--text-dim)]">
                                     <span>Nombre de la comida</span>
                                     <input type="text" id="food-review-meal-name" placeholder="Ej: Pollo con arroz y ensalada"
                                         class="px-3 py-2 text-sm" />
                                 </label>
-                                <label class="flex flex-col gap-1 text-xs text-slate-400">
+                                <label class="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
                                     <span>Tipo de comida</span>
                                     <select id="food-review-meal-type" class="px-3 py-2 text-sm">
                                         <option value="Desayuno">Desayuno</option>
@@ -2204,10 +2204,10 @@
 
                             <div class="flex flex-wrap items-center gap-2 text-xs">
                                 <span id="food-review-confidence"
-                                    class="px-2 py-0.5 rounded border border-slate-800 bg-slate-800 font-mono uppercase text-slate-300">
+                                    class="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] font-mono uppercase text-[var(--text-main)]">
                                     Confianza: media
                                 </span>
-                                <span id="food-review-brief-note" class="text-slate-400"></span>
+                                <span id="food-review-brief-note" class="text-[var(--text-dim)]"></span>
                             </div>
                         </div>
                     </div>
@@ -2215,9 +2215,9 @@
                     <!-- Detected / Manual Items List -->
                     <div class="space-y-2.5">
                         <div class="flex items-center justify-between">
-                            <h4 class="text-xs font-mono uppercase tracking-wider text-slate-400">Alimentos detectados</h4>
+                            <h4 class="text-xs font-mono uppercase tracking-wider text-[var(--text-dim)]">Alimentos detectados</h4>
                             <button type="button" onclick="addManualReviewItem()"
-                                class="px-2.5 py-1 rounded-md border border-slate-800 bg-slate-800 hover:border-[#3f3f46] text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                                class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
                                 <i data-lucide="plus" class="w-3.5 h-3.5"></i>
                                 <span>Agregar ítem</span>
                             </button>
@@ -2226,8 +2226,8 @@
                     </div>
 
                     <!-- Re-analyze with User Note -->
-                    <div id="food-reanalyze-box" class="p-3 rounded-lg border border-slate-800 bg-slate-800 space-y-2">
-                        <label for="food-review-user-note" class="block text-xs text-slate-400">
+                    <div id="food-reanalyze-box" class="p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
+                        <label for="food-review-user-note" class="block text-xs text-[var(--text-dim)]">
                             Corregir o aclarar porción para re-analizar
                         </label>
                         <div class="flex flex-col sm:flex-row gap-2">
@@ -2235,7 +2235,7 @@
                                 placeholder="Ej: es yogur griego sin azúcar, 200g"
                                 class="flex-1 px-3 py-1.5 text-sm" />
                             <button type="button" id="btn-reanalyze-food" onclick="reanalyzeCurrentFood()"
-                                class="px-3.5 py-1.5 rounded-lg border border-slate-800 bg-slate-900 hover:border-[#3f3f46] text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5">
+                                class="px-3.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-1.5">
                                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
                                 <span>Re-analizar</span>
                             </button>
@@ -2244,21 +2244,21 @@
 
                     <!-- Live Totals Summary -->
                     <div id="food-review-totals"
-                        class="p-3.5 rounded-lg border border-slate-800 bg-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                        class="p-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                         <div>
-                            <span class="block text-[11px] text-slate-400 uppercase font-mono">Calorías</span>
-                            <span id="food-total-calories" class="text-base font-bold text-slate-100 tabular-nums">0 kcal</span>
+                            <span class="block text-[11px] text-[var(--text-dim)] uppercase font-mono">Calorías</span>
+                            <span id="food-total-calories" class="text-base font-bold text-[var(--text-main)] tabular-nums">0 kcal</span>
                         </div>
                         <div>
-                            <span class="block text-[11px] text-slate-400 uppercase font-mono">Proteínas</span>
+                            <span class="block text-[11px] text-[var(--text-dim)] uppercase font-mono">Proteínas</span>
                             <span id="food-total-protein" class="text-base font-bold text-sky-400 tabular-nums">0 g</span>
                         </div>
                         <div>
-                            <span class="block text-[11px] text-slate-400 uppercase font-mono">Carbohidratos</span>
+                            <span class="block text-[11px] text-[var(--text-dim)] uppercase font-mono">Carbohidratos</span>
                             <span id="food-total-carbs" class="text-base font-bold text-amber-400 tabular-nums">0 g</span>
                         </div>
                         <div>
-                            <span class="block text-[11px] text-slate-400 uppercase font-mono">Grasas</span>
+                            <span class="block text-[11px] text-[var(--text-dim)] uppercase font-mono">Grasas</span>
                             <span id="food-total-fat" class="text-base font-bold text-pink-400 tabular-nums">0 g</span>
                         </div>
                     </div>
@@ -2266,9 +2266,9 @@
             </div>
 
             <!-- Modal Footer -->
-            <div id="food-scanner-footer" class="hidden px-5 py-3.5 border-t border-slate-800 bg-slate-900 flex items-center justify-end gap-2.5">
+            <div id="food-scanner-footer" class="hidden px-5 py-3.5 border-t border-[var(--border-strong)] bg-[var(--bg-panel)] flex items-center justify-end gap-2.5">
                 <button type="button" onclick="closeFoodScannerModal()"
-                    class="px-4 py-2 rounded-lg border border-slate-800 text-xs font-semibold text-slate-300 hover:text-white">
+                    class="px-4 py-2 rounded-lg border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-dim)] hover:text-[var(--text-main)]">
                     Cancelar
                 </button>
                 <button type="button" onclick="saveReviewedMeal()"
