@@ -9964,6 +9964,8 @@ let foodCameraDevices = [];
 let foodCameraDeviceIndex = 0;
 let foodCameraFacingMode = "environment";
 let foodCameraRequestSeq = 0;
+let foodCameraFlashOn = false;
+let foodCameraSupportsFlash = false;
 
 let foodScannerState = {
   mode: "camera",
@@ -10442,15 +10444,62 @@ function setScannerError(message) {
 }
 
 function setFoodScannerStep(step) {
+  const modal = document.getElementById("food-scanner-modal");
+  const headerEl = document.getElementById("food-scanner-header");
+  const bodyEl = document.getElementById("food-scanner-body");
   const captureEl = document.getElementById("food-scanner-capture-step");
   const loadingEl = document.getElementById("food-scanner-loading");
   const reviewEl = document.getElementById("food-scanner-review-step");
   const footerEl = document.getElementById("food-scanner-footer");
 
-  if (captureEl) captureEl.classList.toggle("hidden", step !== "capture");
+  const isCapture = step === "capture";
+  if (modal) modal.classList.toggle("scanner-capture-mode", isCapture);
+  if (headerEl) headerEl.classList.toggle("hidden", isCapture);
+  if (bodyEl) {
+    bodyEl.classList.toggle("p-0", isCapture);
+    bodyEl.classList.toggle("overflow-hidden", isCapture);
+    bodyEl.classList.toggle("p-5", !isCapture);
+    bodyEl.classList.toggle("overflow-y-auto", !isCapture);
+  }
+
+  if (captureEl) captureEl.classList.toggle("hidden", !isCapture);
   if (loadingEl) loadingEl.classList.toggle("hidden", step !== "loading");
   if (reviewEl) reviewEl.classList.toggle("hidden", step !== "review");
   if (footerEl) footerEl.classList.toggle("hidden", step !== "review");
+}
+
+function updateFoodFlashButtonUI() {
+  const btn = document.getElementById("btn-toggle-food-flash");
+  if (!btn) return;
+  btn.classList.toggle("hidden", !foodCameraSupportsFlash);
+  btn.setAttribute("aria-pressed", foodCameraFlashOn ? "true" : "false");
+  btn.className = `${foodCameraSupportsFlash ? "" : "hidden "}w-10 h-10 rounded-full border flex items-center justify-center transition-colors ${
+    foodCameraFlashOn
+      ? "bg-amber-400 border-amber-300 text-black hover:bg-amber-300"
+      : "bg-black/65 border-white/15 text-white hover:bg-black/85"
+  }`;
+  btn.innerHTML = `<i data-lucide="${foodCameraFlashOn ? "zap" : "zap-off"}" class="w-4 h-4"></i>`;
+  safeCreateIcons();
+}
+
+async function toggleFoodCameraFlash() {
+  const track = foodCameraStream?.getVideoTracks?.()[0];
+  if (!track || typeof track.applyConstraints !== "function") {
+    setScannerError("Tu cámara no está activa o no soporta control de flash.");
+    return;
+  }
+  const nextState = !foodCameraFlashOn;
+  try {
+    await track.applyConstraints({ advanced: [{ torch: nextState }] });
+    foodCameraFlashOn = nextState;
+    setScannerError("");
+    updateFoodFlashButtonUI();
+  } catch (err) {
+    console.warn("Torch constraint failed:", err);
+    foodCameraFlashOn = false;
+    updateFoodFlashButtonUI();
+    setScannerError("Tu cámara o navegador no soporta activar el flash desde la web.");
+  }
 }
 
 function stopFoodCamera() {
@@ -10458,6 +10507,9 @@ function stopFoodCamera() {
   if (foodCameraStream) {
     foodCameraStream.getTracks().forEach((track) => {
       try {
+        if (foodCameraFlashOn && track.kind === "video" && typeof track.applyConstraints === "function") {
+          track.applyConstraints({ advanced: [{ torch: false }] }).catch(() => {});
+        }
         track.stop();
       } catch (e) {
         console.warn("Error stopping camera track:", e);
@@ -10465,6 +10517,9 @@ function stopFoodCamera() {
     });
     foodCameraStream = null;
   }
+  foodCameraFlashOn = false;
+  foodCameraSupportsFlash = false;
+  if (typeof updateFoodFlashButtonUI === "function") updateFoodFlashButtonUI();
   const video = document.getElementById("food-camera-video");
   if (video) {
     video.srcObject = null;
@@ -10495,8 +10550,8 @@ async function startFoodCamera(facingMode, deviceId) {
   try {
     const requestedFacing = facingMode || foodCameraFacingMode || "environment";
     const videoConstraints = deviceId
-      ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 960 } }
-      : { facingMode: { ideal: requestedFacing }, width: { ideal: 1280 }, height: { ideal: 960 } };
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      : { facingMode: { ideal: requestedFacing }, width: { ideal: 1920 }, height: { ideal: 1080 } };
 
     const stream = await navigator.mediaDevices.getUserMedia({
       video: videoConstraints,
@@ -10517,6 +10572,17 @@ async function startFoodCamera(facingMode, deviceId) {
       video.srcObject = stream;
       await video.play().catch(() => {});
     }
+
+    const activeVideoTrack = typeof stream.getVideoTracks === "function"
+      ? stream.getVideoTracks()[0]
+      : (typeof stream.getTracks === "function" ? stream.getTracks().find((t) => t.kind === "video") : null);
+    const caps = activeVideoTrack && typeof activeVideoTrack.getCapabilities === "function"
+      ? activeVideoTrack.getCapabilities()
+      : null;
+    const isTouchDevice = typeof window !== "undefined" && ("ontouchstart" in window || navigator.maxTouchPoints > 0);
+    foodCameraSupportsFlash = Boolean(caps && caps.torch) || (isTouchDevice && requestedFacing === "environment");
+    foodCameraFlashOn = false;
+    if (typeof updateFoodFlashButtonUI === "function") updateFoodFlashButtonUI();
 
     if (typeof navigator.mediaDevices.enumerateDevices === "function") {
       try {
@@ -11026,6 +11092,7 @@ window.closeFoodScannerModal = closeFoodScannerModal;
 window.startFoodCamera = startFoodCamera;
 window.stopFoodCamera = stopFoodCamera;
 window.switchFoodCamera = switchFoodCamera;
+window.toggleFoodCameraFlash = toggleFoodCameraFlash;
 window.triggerFoodGalleryPicker = triggerFoodGalleryPicker;
 window.handleFoodGallerySelect = handleFoodGallerySelect;
 window.captureFoodFrame = captureFoodFrame;

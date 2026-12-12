@@ -72,6 +72,9 @@ test("index.html renders flat precision nutrition view and food scanner modal wi
   assert.ok(galleryInputMatch, "Expected #food-gallery-input inside #food-scanner-modal");
   assert.equal(/\bcapture\s*=/i.test(galleryInputMatch[0]), false, "#food-gallery-input must not force capture='environment'");
 
+  assert.match(scannerModal, /id=["']btn-toggle-food-flash["']/i, "Expected flash toggle button inside #food-scanner-modal");
+  assert.match(scannerModal, /scanner-capture-mode|food-scanner-dialog/i, "Expected full-screen scanner dialog container");
+
   for (const mealType of ["Desayuno", "Almuerzo", "Merienda", "Cena", "Snack"]) {
     assert.match(scannerModal, new RegExp(`>${mealType}<`), `Expected meal type option ${mealType}`);
   }
@@ -103,6 +106,8 @@ test("script.js wires view-nutrition, camera stream cleanup, 1024px JPEG compres
   assert.match(scriptJs, /data-action="delete"/);
   assert.equal(/onclick="(?:toggleNutritionMealDetails|editNutritionMeal|repeatNutritionMeal|deleteNutritionMeal)\(/.test(scriptJs), false, "Nutrition meal list must use delegated click listeners instead of inline onclick");
   assert.match(scriptJs, /foodCameraRequestSeq/);
+  assert.match(scriptJs, /toggleFoodCameraFlash/);
+  assert.match(scriptJs, /torch:\s*nextState/);
   assert.match(scriptJs, /Canvas no disponible/);
 });
 

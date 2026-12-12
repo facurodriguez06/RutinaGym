@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=4">
+    <link rel="stylesheet" href="styles.css?v=5">
 
     <style>
         /* Hide Number Input Spinners */
@@ -1043,29 +1043,29 @@
                 </div>
 
                 <!-- Macros Progress Bars -->
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-[var(--border-strong)]">
-                    <div class="space-y-1.5">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[var(--border-strong)]">
+                    <div class="p-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
                         <div class="flex items-center justify-between text-xs">
                             <span class="font-semibold text-[var(--text-main)]">Proteínas</span>
-                            <span id="nutrition-protein-text" class="text-[var(--text-dim)] tabular-nums">0 / 150 g</span>
+                            <span id="nutrition-protein-text" class="text-[var(--text-dim)] font-mono tabular-nums">0 / 150 g</span>
                         </div>
                         <div class="nutrition-bar-track">
                             <div id="nutrition-protein-bar" class="nutrition-bar-fill bg-sky-500" style="width: 0%"></div>
                         </div>
                     </div>
-                    <div class="space-y-1.5">
+                    <div class="p-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
                         <div class="flex items-center justify-between text-xs">
                             <span class="font-semibold text-[var(--text-main)]">Carbohidratos</span>
-                            <span id="nutrition-carbs-text" class="text-[var(--text-dim)] tabular-nums">0 / 240 g</span>
+                            <span id="nutrition-carbs-text" class="text-[var(--text-dim)] font-mono tabular-nums">0 / 240 g</span>
                         </div>
                         <div class="nutrition-bar-track">
                             <div id="nutrition-carbs-bar" class="nutrition-bar-fill bg-amber-500" style="width: 0%"></div>
                         </div>
                     </div>
-                    <div class="space-y-1.5">
+                    <div class="p-3.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
                         <div class="flex items-center justify-between text-xs">
                             <span class="font-semibold text-[var(--text-main)]">Grasas</span>
-                            <span id="nutrition-fat-text" class="text-[var(--text-dim)] tabular-nums">0 / 70 g</span>
+                            <span id="nutrition-fat-text" class="text-[var(--text-dim)] font-mono tabular-nums">0 / 70 g</span>
                         </div>
                         <div class="nutrition-bar-track">
                             <div id="nutrition-fat-bar" class="nutrition-bar-fill bg-pink-500" style="width: 0%"></div>
@@ -2091,9 +2091,9 @@
     <!-- Food Scanner & Meal Editor Modal -->
     <div id="food-scanner-modal"
         class="fixed inset-0 z-[75] hidden items-center justify-center p-4">
-        <div class="bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-            <!-- Modal Header -->
-            <div class="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between">
+        <div id="food-scanner-dialog" class="bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <!-- Modal Header (shown on loading / review) -->
+            <div id="food-scanner-header" class="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between shrink-0">
                 <div class="flex items-center gap-2.5">
                     <i data-lucide="scan-line" class="w-5 h-5 text-[var(--accent-vigor)]"></i>
                     <h3 id="food-scanner-modal-title" class="text-base font-bold text-[var(--text-main)]">Escanear comida</h3>
@@ -2105,32 +2105,60 @@
             </div>
 
             <!-- Modal Body -->
-            <div class="p-5 overflow-y-auto space-y-4 flex-1">
+            <div id="food-scanner-body" class="p-5 overflow-y-auto space-y-4 flex-1 min-h-0 flex flex-col">
                 <!-- Inline Error / Notice Banner -->
                 <div id="food-scanner-error"
-                    class="hidden p-3 rounded-lg border border-red-500/40 bg-red-950/30 text-xs text-red-400 flex items-start gap-2">
+                    class="hidden p-3 rounded-lg border border-red-500/40 bg-red-950/30 text-xs text-red-400 flex items-start gap-2 shrink-0">
                     <i data-lucide="alert-circle" class="w-4 h-4 flex-shrink-0 mt-0.5"></i>
                     <span id="food-scanner-error-text"></span>
                 </div>
 
-                <!-- Step 1: Live Camera Capture -->
-                <div id="food-scanner-capture-step" class="space-y-4">
-                    <div class="relative w-full aspect-[4/3] bg-black rounded-lg overflow-hidden border border-[var(--border-strong)] flex items-center justify-center">
+                <!-- Step 1: Full-Screen Native Camera Capture -->
+                <div id="food-scanner-capture-step" class="flex-1 min-h-0 flex flex-col bg-black relative">
+                    <!-- Floating Top Controls Over Video -->
+                    <div class="absolute top-0 left-0 right-0 z-20 px-4 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between pointer-events-none">
+                        <button type="button" onclick="closeFoodScannerModal()" aria-label="Cerrar cámara"
+                            class="pointer-events-auto w-10 h-10 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-black/85">
+                            <i data-lucide="x" class="w-5 h-5"></i>
+                        </button>
+
+                        <span class="px-3 py-1 rounded-full bg-black/65 border border-white/15 text-[11px] font-mono uppercase tracking-wider text-white">
+                            Encuadrá tu plato
+                        </span>
+
+                        <div class="flex items-center gap-2 pointer-events-auto">
+                            <button type="button" id="btn-toggle-food-flash" onclick="toggleFoodCameraFlash()" aria-label="Activar o desactivar flash" aria-pressed="false"
+                                class="hidden w-10 h-10 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-black/85">
+                                <i data-lucide="zap-off" class="w-4 h-4"></i>
+                            </button>
+                            <button type="button" id="btn-switch-food-camera" onclick="switchFoodCamera()" aria-label="Cambiar cámara"
+                                class="hidden w-10 h-10 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-black/85">
+                                <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Live Edge-to-Edge Viewfinder -->
+                    <div class="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden">
                         <video id="food-camera-video" class="w-full h-full object-cover" playsinline muted autoplay></video>
 
-                        <!-- Flat Framing Guide -->
-                        <div class="absolute inset-4 pointer-events-none">
-                            <div class="absolute top-0 left-0 w-6 h-6 border-t-2 border-l-2 border-[var(--accent-vigor)] rounded-tl-sm"></div>
-                            <div class="absolute top-0 right-0 w-6 h-6 border-t-2 border-r-2 border-[var(--accent-vigor)] rounded-tr-sm"></div>
-                            <div class="absolute bottom-0 left-0 w-6 h-6 border-b-2 border-l-2 border-[var(--accent-vigor)] rounded-bl-sm"></div>
-                            <div class="absolute bottom-0 right-0 w-6 h-6 border-b-2 border-r-2 border-[var(--accent-vigor)] rounded-br-sm"></div>
+                        <!-- Centered Precision Framing Brackets -->
+                        <div class="absolute inset-0 flex items-center justify-center pointer-events-none p-8">
+                            <div class="relative w-[76%] max-w-[340px] aspect-square">
+                                <div class="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-[var(--accent-vigor)] rounded-tl-md"></div>
+                                <div class="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-[var(--accent-vigor)] rounded-tr-md"></div>
+                                <div class="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-[var(--accent-vigor)] rounded-bl-md"></div>
+                                <div class="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-[var(--accent-vigor)] rounded-br-md"></div>
+                            </div>
                         </div>
 
                         <!-- Permission Denied / Unavailable Fallback -->
                         <div id="food-camera-fallback"
-                            class="hidden absolute inset-0 bg-[var(--bg-panel)] p-6 flex flex-col items-center justify-center text-center gap-3">
-                            <i data-lucide="camera-off" class="w-8 h-8 text-[var(--text-dim)]"></i>
-                            <p id="food-camera-fallback-text" class="text-sm text-[var(--text-main)] max-w-sm">
+                            class="hidden absolute inset-0 z-10 bg-zinc-950 p-6 flex flex-col items-center justify-center text-center gap-3">
+                            <div class="w-12 h-12 rounded-full bg-zinc-900 border border-zinc-800 flex items-center justify-center">
+                                <i data-lucide="camera-off" class="w-6 h-6 text-zinc-400"></i>
+                            </div>
+                            <p id="food-camera-fallback-text" class="text-sm text-zinc-100 max-w-sm">
                                 No se pudo acceder a la cámara. Podés elegir una foto desde tu galería o cargar la comida manualmente.
                             </p>
                             <button type="button" onclick="triggerFoodGalleryPicker()"
@@ -2141,31 +2169,31 @@
                         </div>
                     </div>
 
-                    <div>
-                        <label for="food-pre-note-input" class="block text-xs text-[var(--text-dim)] mb-1">
-                            Contexto opcional antes de analizar
-                        </label>
+                    <!-- Bottom Shutter Control Deck -->
+                    <div class="shrink-0 bg-zinc-950 border-t border-zinc-800 px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3">
                         <input type="text" id="food-pre-note-input"
-                            placeholder="Ej: pechuga a la plancha 200g con arroz integral, sin aceite"
-                            class="w-full px-3 py-2 text-sm" />
-                    </div>
+                            placeholder="Nota opcional (ej: 200g pollo a la plancha, sin aceite)"
+                            class="w-full px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500" />
 
-                    <div class="flex flex-wrap items-center gap-2.5">
-                        <button type="button" id="btn-capture-food" onclick="captureFoodFrame()"
-                            class="flex-1 min-w-[140px] px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold flex items-center justify-center gap-2">
-                            <i data-lucide="camera" class="w-4 h-4"></i>
-                            <span>Capturar</span>
-                        </button>
-                        <button type="button" id="btn-switch-food-camera" onclick="switchFoodCamera()"
-                            class="hidden px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
-                            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
-                            <span>Cambiar cámara</span>
-                        </button>
-                        <button type="button" onclick="triggerFoodGalleryPicker()"
-                            class="px-3.5 py-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
-                            <i data-lucide="image" class="w-4 h-4"></i>
-                            <span>Elegir de galería</span>
-                        </button>
+                        <div class="grid grid-cols-3 items-center gap-3">
+                            <button type="button" onclick="triggerFoodGalleryPicker()"
+                                class="justify-self-start flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
+                                <i data-lucide="image" class="w-4 h-4"></i>
+                                <span>Galería</span>
+                            </button>
+
+                            <button type="button" id="btn-capture-food" onclick="captureFoodFrame()" aria-label="Capturar foto"
+                                class="justify-self-center w-[68px] h-[68px] rounded-full border-[3px] border-white p-1 flex items-center justify-center bg-transparent active:scale-95 transition-transform">
+                                <span class="w-full h-full rounded-full bg-white block"></span>
+                            </button>
+
+                            <button type="button" onclick="openFoodScannerModal('manual')"
+                                class="justify-self-end flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
+                                <i data-lucide="pen-line" class="w-4 h-4"></i>
+                                <span>Manual</span>
+                            </button>
+                        </div>
+
                         <input type="file" id="food-gallery-input" accept="image/*" class="hidden"
                             onchange="handleFoodGallerySelect(event)" />
                     </div>

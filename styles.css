@@ -630,7 +630,7 @@ html:not(.dark) [class*="text-amber-4"] { color: var(--text-amber) !important; }
    ========================================================================== */
 #food-scanner-modal {
   overflow-y: auto;
-  background-color: rgba(9, 9, 11, 0.84);
+  background-color: rgba(9, 9, 11, 0.88);
 }
 
 #food-scanner-modal:not(.hidden) {
@@ -640,6 +640,47 @@ html:not(.dark) [class*="text-amber-4"] { color: var(--text-amber) !important; }
 #food-scanner-modal > div {
   margin: auto;
   box-shadow: var(--shadow-modal);
+}
+
+#food-scanner-modal.scanner-capture-mode {
+  padding: 0 !important;
+  overflow: hidden;
+  background-color: #000000;
+}
+
+#food-scanner-modal.scanner-capture-mode > #food-scanner-dialog {
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border-radius: 0 !important;
+  border-width: 0 !important;
+}
+
+@media (min-width: 640px) {
+  #food-scanner-modal.scanner-capture-mode {
+    padding: 1rem !important;
+    background-color: rgba(9, 9, 11, 0.9);
+  }
+
+  #food-scanner-modal.scanner-capture-mode > #food-scanner-dialog {
+    max-width: 42rem;
+    height: min(88dvh, 760px);
+    max-height: 90dvh;
+    margin: auto;
+    border-radius: 16px !important;
+    border-width: 1px !important;
+  }
+}
+
+#food-scanner-modal.scanner-capture-mode #food-scanner-error {
+  position: absolute;
+  top: calc(max(0.875rem, env(safe-area-inset-top)) + 3rem);
+  left: 1rem;
+  right: 1rem;
+  z-index: 30;
+  background-color: rgba(24, 24, 27, 0.94);
 }
 
 input[type="date"] {
