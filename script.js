@@ -8864,7 +8864,12 @@ function resetWorkoutSession() {
   hideTimer("session");
 }
 
-// updateStopwatchUI was removed because it's handled globally by updateTimerDisplay()
+function updateStopwatchUI() {
+  const el = document.getElementById("session-stopwatch");
+  if (el && typeof getWorkoutSessionDuration === "function") {
+    el.textContent = getWorkoutSessionDuration();
+  }
+}
 
 function updateStopwatchControls() {
   const btnPlay = document.getElementById("btn-session-play");
@@ -9228,6 +9233,9 @@ function saveSessionAndCloseSummary() {
   resetWorkoutSession();
   closeWorkoutSummaryModal();
   renderContent(true);
+  if (typeof showToast === "function") {
+    showToast("check-circle-2", "text-emerald-400", "Entrenamiento registrado");
+  }
 }
 
 // Expose functions globally for HTML onclick event handlers
@@ -10460,6 +10468,7 @@ function setFoodScannerStep(step) {
     bodyEl.classList.toggle("overflow-hidden", isCapture);
     bodyEl.classList.toggle("p-5", !isCapture);
     bodyEl.classList.toggle("overflow-y-auto", !isCapture);
+    bodyEl.classList.toggle("space-y-4", !isCapture);
   }
 
   if (captureEl) captureEl.classList.toggle("hidden", !isCapture);

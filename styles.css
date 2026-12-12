@@ -683,6 +683,25 @@ html:not(.dark) [class*="text-amber-4"] { color: var(--text-amber) !important; }
   background-color: rgba(24, 24, 27, 0.94);
 }
 
+/* Keep the live camera viewfinder dark and high-contrast even when light mode is active */
+html:not(.dark) #food-scanner-capture-step,
+html:not(.dark) #food-scanner-capture-step .text-white,
+html:not(.dark) #food-scanner-capture-step .text-zinc-100 {
+  color: #ffffff !important;
+}
+
+html:not(.dark) #food-scanner-capture-step input#food-pre-note-input {
+  background-color: #18181b !important;
+  border-color: #27272a !important;
+  color: #ffffff !important;
+}
+
+html:not(.dark) #food-scanner-capture-step #btn-toggle-food-flash[aria-pressed="true"] {
+  background-color: #f59e0b !important;
+  border-color: #fbbf24 !important;
+  color: #09090b !important;
+}
+
 input[type="date"] {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);

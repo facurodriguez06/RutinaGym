@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=5">
+    <link rel="stylesheet" href="styles.css?v=6">
 
     <style>
         /* Hide Number Input Spinners */
@@ -1258,99 +1258,101 @@
 
     <!-- Workout Summary Modal -->
     <div id="workout-summary-modal"
-        class="fixed inset-0 bg-black/90 z-[95] hidden items-center justify-center p-4 backdrop-blur-md transition-opacity duration-300">
+        onclick="if (event.target === this) closeWorkoutSummaryModal()"
+        class="fixed inset-0 bg-black/85 z-[95] hidden items-center justify-center p-3 sm:p-4 overflow-y-auto">
         <div
-            class="bg-slate-900 border-3 border-[var(--accent-vigor)] rounded-3xl p-6 max-w-md w-full shadow-2xl relative flex flex-col max-h-[90vh] shadow-lg">
+            class="bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-2xl w-full max-w-md max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh] flex flex-col overflow-hidden shadow-2xl">
 
-            <!-- Close Button -->
-            <button onclick="closeWorkoutSummaryModal()"
-                class="absolute top-4 right-4 p-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-full transition-all z-10">
-                <i data-lucide="x" class="w-6 h-6"></i>
-            </button>
-
-            <div class="text-center mb-5">
-                <div class="inline-flex items-center justify-center p-3 bg-[var(--accent-vigor)]/10 text-[var(--accent-vigor)] border-2 border-[var(--accent-vigor)] shadow-lg rounded-2xl mb-3 animate-bounce">
-                    <i data-lucide="trophy" class="w-8 h-8"></i>
+            <!-- Dedicated Pinned Header (always reachable on mobile) -->
+            <div class="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between gap-3 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-9 h-9 rounded-lg bg-[var(--bg-panel-alt)] border border-[var(--border-strong)] text-[var(--accent-vigor)] flex items-center justify-center shrink-0">
+                        <i data-lucide="trophy" class="w-5 h-5"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <h3 class="text-lg font-bold text-[var(--text-main)] leading-tight truncate">Sesión Finalizada</h3>
+                        <p class="text-[11px] text-[var(--accent-vigor)] font-semibold uppercase tracking-wider font-mono">Análisis de Progreso</p>
+                    </div>
                 </div>
-                <h3 class="text-3xl font-black text-white uppercase tracking-tight leading-none mb-1">¡Sesión Finalizada!</h3>
-                <p class="text-[var(--accent-vigor)] font-bold text-xs uppercase tracking-widest font-mono">Análisis de Progreso</p>
+                <button type="button" onclick="closeWorkoutSummaryModal()" aria-label="Cerrar resumen"
+                    class="p-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[var(--text-dim)] hover:text-[var(--text-main)] shrink-0">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
             </div>
 
             <!-- Stats Grid -->
-            <div class="space-y-4 overflow-y-auto pr-1 mb-5 flex-1">
+            <div class="p-4 sm:p-5 space-y-3 overflow-y-auto flex-1 min-h-0">
                 <!-- Elapsed Time -->
-                <div class="bg-slate-950 p-4 border-2 border-[var(--border-strong)] rounded-xl flex items-center justify-between shadow-lg">
-                    <div class="flex items-center gap-3">
-                        <i data-lucide="clock" class="w-5 h-5 text-slate-400"></i>
-                        <span class="text-xs text-slate-300 font-bold uppercase">Duración Total</span>
+                <div class="bg-[var(--bg-panel-alt)] p-3.5 border border-[var(--border-strong)] rounded-xl flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <i data-lucide="clock" class="w-4 h-4 text-[var(--text-dim)]"></i>
+                        <span class="text-xs text-[var(--text-dim)] font-semibold uppercase tracking-wide">Duración Total</span>
                     </div>
-                    <span id="summary-duration" class="font-mono font-black text-white text-lg">00:00:00</span>
+                    <span id="summary-duration" class="font-mono font-bold text-[var(--text-main)] text-base tabular-nums">00:00:00</span>
                 </div>
 
                 <!-- Facu Stats Card -->
-                <div id="summary-facu-card" class="bg-slate-950 p-4 border-2 border-[var(--accent-facu)]/40 rounded-xl shadow-lg">
-                    <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-800">
+                <div id="summary-facu-card" class="bg-[var(--bg-panel-alt)] p-3.5 border border-[var(--border-strong)] rounded-xl">
+                    <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-[var(--border-strong)]">
                         <div class="flex items-center gap-2 text-[var(--accent-facu)]">
-                            <i data-lucide="user" class="w-5 h-5"></i>
-                            <span class="font-black text-xs uppercase tracking-wide">FACUNDO</span>
+                            <i data-lucide="user" class="w-4 h-4"></i>
+                            <span class="font-bold text-xs uppercase tracking-wide">FACUNDO</span>
                         </div>
-                        <span class="text-[9px] bg-slate-900 border border-slate-800 px-2 py-0.5 rounded font-black uppercase font-mono" id="summary-facu-overload-badge">--</span>
+                        <span class="text-[10px] bg-[var(--bg-panel)] border border-[var(--border-strong)] px-2 py-0.5 rounded font-bold uppercase font-mono" id="summary-facu-overload-badge">--</span>
                     </div>
-                    <div class="grid grid-cols-2 gap-4">
+                    <div class="grid grid-cols-2 gap-3">
                         <div>
-                            <span class="text-[8px] text-[var(--text-dim)] font-bold uppercase tracking-wider block">Volumen</span>
-                            <span class="font-mono font-black text-white text-lg" id="summary-facu-vol">0 <span class="text-xs font-normal text-[var(--text-dim)]">kg</span></span>
+                            <span class="text-[10px] text-[var(--text-dim)] font-semibold uppercase tracking-wider block">Volumen</span>
+                            <span class="font-mono font-bold text-[var(--text-main)] text-base tabular-nums" id="summary-facu-vol">0 <span class="text-xs font-normal text-[var(--text-dim)]">kg</span></span>
                         </div>
                         <div>
-                            <span class="text-[8px] text-[var(--text-dim)] font-bold uppercase tracking-wider block">vs. Anterior</span>
-                            <span class="font-mono font-black text-md" id="summary-facu-vs-prev">--</span>
+                            <span class="text-[10px] text-[var(--text-dim)] font-semibold uppercase tracking-wider block">vs. Anterior</span>
+                            <span class="font-mono font-bold text-sm" id="summary-facu-vs-prev">--</span>
                         </div>
                     </div>
                 </div>
 
                 <!-- Alma Stats Card -->
-                <div id="summary-alma-card" class="bg-slate-950 p-4 border-2 border-[var(--accent-alma)]/40 rounded-xl shadow-lg">
-                    <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-800">
+                <div id="summary-alma-card" class="bg-[var(--bg-panel-alt)] p-3.5 border border-[var(--border-strong)] rounded-xl">
+                    <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-[var(--border-strong)]">
                         <div class="flex items-center gap-2 text-[var(--accent-alma)]">
-                            <i data-lucide="user" class="w-5 h-5"></i>
-                            <span class="font-black text-xs uppercase tracking-wide">ALMA</span>
+                            <i data-lucide="user" class="w-4 h-4"></i>
+                            <span class="font-bold text-xs uppercase tracking-wide">ALMA</span>
                         </div>
-                        <span class="text-[9px] bg-slate-900 border border-slate-800 px-2 py-0.5 rounded font-black uppercase font-mono" id="summary-alma-overload-badge">--</span>
+                        <span class="text-[10px] bg-[var(--bg-panel)] border border-[var(--border-strong)] px-2 py-0.5 rounded font-bold uppercase font-mono" id="summary-alma-overload-badge">--</span>
                     </div>
-                    <div class="grid grid-cols-2 gap-4">
+                    <div class="grid grid-cols-2 gap-3">
                         <div>
-                            <span class="text-[8px] text-[var(--text-dim)] font-bold uppercase tracking-wider block">Volumen</span>
-                            <span class="font-mono font-black text-white text-lg" id="summary-alma-vol">0 <span class="text-xs font-normal text-[var(--text-dim)]">kg</span></span>
+                            <span class="text-[10px] text-[var(--text-dim)] font-semibold uppercase tracking-wider block">Volumen</span>
+                            <span class="font-mono font-bold text-[var(--text-main)] text-base tabular-nums" id="summary-alma-vol">0 <span class="text-xs font-normal text-[var(--text-dim)]">kg</span></span>
                         </div>
                         <div>
-                            <span class="text-[8px] text-[var(--text-dim)] font-bold uppercase tracking-wider block">vs. Anterior</span>
-                            <span class="font-mono font-black text-md" id="summary-alma-vs-prev">--</span>
+                            <span class="text-[10px] text-[var(--text-dim)] font-semibold uppercase tracking-wider block">vs. Anterior</span>
+                            <span class="font-mono font-bold text-sm" id="summary-alma-vs-prev">--</span>
                         </div>
                     </div>
                 </div>
 
                 <!-- Gems/Gemas earned -->
-                <div class="bg-slate-950 p-4 border-2 border-yellow-500/40 rounded-xl flex items-center justify-between shadow-lg">
-                    <div class="flex items-center gap-3">
-                        <i data-lucide="gem" class="w-5 h-5 text-yellow-400"></i>
-                        <span class="text-xs text-slate-300 font-bold uppercase">Gemas Ganadas</span>
+                <div class="bg-[var(--bg-panel-alt)] p-3.5 border border-[var(--border-strong)] rounded-xl flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <i data-lucide="gem" class="w-4 h-4 text-amber-400"></i>
+                        <span class="text-xs text-[var(--text-dim)] font-semibold uppercase tracking-wide">Gemas Ganadas</span>
                     </div>
-                    <span class="font-mono font-black text-yellow-400 text-lg">+10 Gemas</span>
+                    <span class="font-mono font-bold text-amber-400 text-base tabular-nums">+10 Gemas</span>
                 </div>
             </div>
 
-            <!-- Actions -->
-            <div class="flex flex-col gap-2.5">
+            <!-- Pinned Actions Footer -->
+            <div class="p-4 sm:p-5 border-t border-[var(--border-strong)] bg-[var(--bg-panel)] flex flex-col gap-2 shrink-0">
                 <button type="button" onclick="openStoryPhotoModal()"
-                    class="w-full py-3.5 px-4 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold rounded-xl flex items-center justify-center gap-2.5 uppercase tracking-wider text-xs sm:text-sm transition-colors">
-                    <i data-lucide="camera" class="w-5 h-5"></i> Foto para Historia de Instagram
+                    class="w-full py-2.5 px-4 bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] border border-[var(--border-strong)] text-[var(--text-main)] font-semibold rounded-xl flex items-center justify-center gap-2 text-xs sm:text-sm transition-colors">
+                    <i data-lucide="camera" class="w-4 h-4"></i> Foto para Historia de Instagram
                 </button>
-                <div class="flex gap-3">
-                    <button onclick="saveSessionAndCloseSummary()"
-                        class="flex-1 py-3 bg-[var(--accent-vigor)] text-black border-2 border-black rounded-xl font-bold uppercase tracking-wider transition-all shadow-lg hover:-translate-y-0.5 active:translate-y-0 active:shadow-none text-center text-sm font-black">
-                        Guardar y Registrar
-                    </button>
-                </div>
+                <button type="button" onclick="saveSessionAndCloseSummary()"
+                    class="w-full py-3 bg-[var(--accent-vigor)] hover:bg-[var(--accent-vigor-hover)] text-white rounded-xl font-bold uppercase tracking-wider text-center text-sm transition-colors">
+                    Guardar y Registrar
+                </button>
             </div>
         </div>
     </div>
@@ -2143,13 +2145,16 @@
                         <video id="food-camera-video" class="w-full h-full object-cover" playsinline muted autoplay></video>
 
                         <!-- Centered Precision Framing Brackets -->
-                        <div class="absolute inset-0 flex items-center justify-center pointer-events-none p-8">
-                            <div class="relative w-[76%] max-w-[340px] aspect-square">
+                        <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none p-8 gap-3">
+                            <div class="relative w-[74%] max-w-[320px] aspect-square">
                                 <div class="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-[var(--accent-vigor)] rounded-tl-md"></div>
                                 <div class="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-[var(--accent-vigor)] rounded-tr-md"></div>
                                 <div class="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-[var(--accent-vigor)] rounded-bl-md"></div>
                                 <div class="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-[var(--accent-vigor)] rounded-br-md"></div>
                             </div>
+                            <span class="px-2.5 py-0.5 rounded-full bg-black/55 text-[11px] font-medium text-white/85">
+                                Encuadrá el plato con buena luz
+                            </span>
                         </div>
 
                         <!-- Permission Denied / Unavailable Fallback -->
@@ -2177,18 +2182,18 @@
 
                         <div class="grid grid-cols-3 items-center gap-3">
                             <button type="button" onclick="triggerFoodGalleryPicker()"
-                                class="justify-self-start flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
+                                class="justify-self-start flex items-center gap-2 px-3 py-2.5 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
                                 <i data-lucide="image" class="w-4 h-4"></i>
                                 <span>Galería</span>
                             </button>
 
                             <button type="button" id="btn-capture-food" onclick="captureFoodFrame()" aria-label="Capturar foto"
-                                class="justify-self-center w-[68px] h-[68px] rounded-full border-[3px] border-white p-1 flex items-center justify-center bg-transparent active:scale-95 transition-transform">
+                                class="justify-self-center w-[72px] h-[72px] rounded-full border-[3px] border-white p-1 flex items-center justify-center bg-transparent active:scale-95 transition-transform">
                                 <span class="w-full h-full rounded-full bg-white block"></span>
                             </button>
 
                             <button type="button" onclick="openFoodScannerModal('manual')"
-                                class="justify-self-end flex items-center gap-2 px-3 py-2 rounded-lg border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
+                                class="justify-self-end flex items-center gap-2 px-3 py-2.5 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
                                 <i data-lucide="pen-line" class="w-4 h-4"></i>
                                 <span>Manual</span>
                             </button>

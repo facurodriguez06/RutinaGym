@@ -62,6 +62,11 @@ test("index.html renders flat precision nutrition view and food scanner modal wi
   const scannerModal = extractElementById(indexHtml, "food-scanner-modal");
   assert.ok(scannerModal.length > 0, "Expected #food-scanner-modal in index.html");
 
+  const summaryModal = extractElementById(indexHtml, "workout-summary-modal");
+  assert.ok(summaryModal.length > 0, "Expected #workout-summary-modal in index.html");
+  assert.match(summaryModal, /100dvh/, "Expected responsive 100dvh height cap on #workout-summary-modal");
+  assert.match(summaryModal, /closeWorkoutSummaryModal\(\)/, "Expected close button inside #workout-summary-modal");
+
   const videoTagMatch = scannerModal.match(/<video\b[^>]*>/i);
   assert.ok(videoTagMatch, "Expected camera <video> element inside #food-scanner-modal");
   assert.match(videoTagMatch[0], /\bplaysinline\b/i, "Expected playsinline on camera <video>");

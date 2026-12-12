@@ -78,6 +78,8 @@ function createScriptHarness(overrides = {}) {
     editNutritionMeal: overrides.editNutritionMeal || (() => {}),
     repeatNutritionMeal: overrides.repeatNutritionMeal || (() => {}),
     deleteNutritionMeal: overrides.deleteNutritionMeal || (() => {}),
+    localStorage: overrides.localStorage || { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    ...overrides,
   };
 
   const fnNames = [
@@ -92,6 +94,10 @@ function createScriptHarness(overrides = {}) {
     'startFoodCamera',
     'compressImageToJpegDataUrl',
     'updateReviewItemMacro',
+    'updateStopwatchUI',
+    'resetWorkoutSession',
+    'closeWorkoutSummaryModal',
+    'saveSessionAndCloseSummary',
   ];
 
   const bundle = fnNames.map((name) => extractFunctionSource(scriptSource, name)).join('\n\n');
@@ -385,4 +391,47 @@ test('renderNutritionView escapes confidence and binds single delegated click li
     ['repeat', 'm"1'],
     ['delete', 'm"1'],
   ]);
+});
+
+test('saveSessionAndCloseSummary and resetWorkoutSession execute without ReferenceError on updateStopwatchUI', () => {
+  const stopwatchEl = { textContent: '' };
+  const summaryModal = { classList: { add() {}, remove() {} } };
+  const elements = new Map([
+    ['session-stopwatch', stopwatchEl],
+    ['workout-summary-modal', summaryModal],
+    ['btn-session-play', { classList: { add() {}, remove() {} } }],
+    ['btn-session-pause', { classList: { add() {}, remove() {} } }],
+  ]);
+
+  let markedWho = null;
+  let rendered = false;
+  let toastArgs = null;
+
+  const ctx = createScriptHarness({
+    elements,
+    whoTrainsToday: 'facu',
+    activeTab: 0,
+    routineData: [{ exercises: [{ sets: '1' }] }],
+    completedSets: { '0-0-0': { facu: true, alma: false } },
+    trainingHistory: {},
+    isSessionTimerRunning: true,
+    sessionStartTime: Date.now() - 5000,
+    sessionElapsedSeconds: 0,
+    getDateKey: () => '2026-12-12',
+    getWorkoutSessionDurationSeconds: () => 5,
+    getWorkoutSessionDuration: () => '00:00:05',
+    markDayCompleted: (who) => { markedWho = who; },
+    updateStopwatchControls: () => {},
+    updateLiveVolumeUI: () => {},
+    hideTimer: () => {},
+    renderContent: () => { rendered = true; },
+    showToast: (...args) => { toastArgs = args; },
+  });
+
+  ctx.saveSessionAndCloseSummary();
+
+  assert.equal(markedWho, 'facu');
+  assert.equal(rendered, true);
+  assert.equal(stopwatchEl.textContent, '00:00:05');
+  assert.ok(toastArgs);
 });
