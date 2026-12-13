@@ -20,7 +20,7 @@ function extractFunctionSource(source, fnName) {
   return match[1];
 }
 
-function createScriptHarness(overrides = {}) {
+function createScriptHarness(overrides = {}, extraFns = []) {
   const elements = overrides.elements || new Map();
   const documentMock = {
     getElementById(id) {
@@ -65,6 +65,10 @@ function createScriptHarness(overrides = {}) {
     foodCameraDeviceIndex: 0,
     foodCameraFacingMode: 'environment',
     foodCameraRequestSeq: 0,
+    foodScannerRequestSeq: 0,
+    foodScannerAbortController: null,
+    foodBarcodeScanBusy: false,
+    AbortController: overrides.AbortController || globalThis.AbortController,
     foodScannerState: overrides.foodScannerState || { items: [] },
     getNutritionCoreApi: () => NutritionCore,
     getDefaultNutritionGoalForUser: () => ({ ...NutritionCore.DEFAULT_NUTRITION_GOALS, updatedAt: null }),
@@ -98,9 +102,11 @@ function createScriptHarness(overrides = {}) {
     'resetWorkoutSession',
     'closeWorkoutSummaryModal',
     'saveSessionAndCloseSummary',
+    ...extraFns,
   ];
 
-  const bundle = fnNames.map((name) => extractFunctionSource(scriptSource, name)).join('\n\n');
+  const uniqueFnNames = Array.from(new Set(fnNames));
+  const bundle = uniqueFnNames.map((name) => extractFunctionSource(scriptSource, name)).join('\n\n');
   vm.runInNewContext(bundle, context);
   return context;
 }
@@ -434,4 +440,656 @@ test('saveSessionAndCloseSummary and resetWorkoutSession execute without Referen
   assert.equal(rendered, true);
   assert.equal(stopwatchEl.textContent, '00:00:05');
   assert.ok(toastArgs);
+});
+
+test('getBarcodeFoodEndpoint mirrors getAnalyzeFoodEndpoint for /api/barcode-food', () => {
+  const ctx = createScriptHarness(
+    {
+      getCloudApiBaseUrl: () => 'https://api.example.com/',
+      window: { location: { protocol: 'https:', origin: 'https://app.example.com' } },
+    },
+    ['getBarcodeFoodEndpoint'],
+  );
+  assert.equal(ctx.getBarcodeFoodEndpoint(), 'https://api.example.com/api/barcode-food');
+
+  const ctxOrigin = createScriptHarness(
+    {
+      getCloudApiBaseUrl: () => '',
+      window: { location: { protocol: 'https:', origin: 'https://vigorgym.pages.dev' } },
+    },
+    ['getBarcodeFoodEndpoint'],
+  );
+  assert.equal(ctxOrigin.getBarcodeFoodEndpoint(), 'https://vigorgym.pages.dev/api/barcode-food');
+});
+
+test('inferDefaultMealTypeByHour delegates to NutritionCore.classifyMealTypeByHour', () => {
+  let called = false;
+  const ctx = createScriptHarness(
+    {
+      getNutritionCoreApi: () => ({
+        classifyMealTypeByHour: () => {
+          called = true;
+          return 'Merienda';
+        },
+      }),
+    },
+    ['inferDefaultMealTypeByHour'],
+  );
+  const result = ctx.inferDefaultMealTypeByHour();
+  assert.equal(called, true);
+  assert.equal(result, 'Merienda');
+});
+
+test('applyScannerPortionMultiplier(1.5) rescales items and updates portionMultiplier + totals', () => {
+  const calEl = { textContent: '' };
+  const proEl = { textContent: '' };
+  const carbEl = { textContent: '' };
+  const fatEl = { textContent: '' };
+  const densityEl = { textContent: '' };
+
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([
+        ['food-total-calories', calEl],
+        ['food-total-protein', proEl],
+        ['food-total-carbs', carbEl],
+        ['food-total-fat', fatEl],
+        ['food-review-density-badge', densityEl],
+      ]),
+      foodScannerState: {
+        portionMultiplier: 1,
+        suggestedAddons: [],
+        items: [
+          {
+            id: 'i1',
+            name: 'Pollo',
+            estimatedGrams: 100,
+            baseGrams: 100,
+            calories: 200,
+            baseCalories: 200,
+            protein: 30,
+            baseProtein: 30,
+            carbs: 0,
+            baseCarbs: 0,
+            fat: 8,
+            baseFat: 8,
+          },
+        ],
+      },
+      renderFoodReviewItemsList: () => {},
+      updatePortionMultiplierUI: () => {},
+    },
+    ['updateFoodReviewTotalsUI', 'applyScannerPortionMultiplier'],
+  );
+
+  ctx.applyScannerPortionMultiplier(1.5);
+  assert.equal(ctx.foodScannerState.portionMultiplier, 1.5);
+  assert.equal(ctx.foodScannerState.items[0].estimatedGrams, 150);
+  assert.equal(ctx.foodScannerState.items[0].calories, 300);
+  assert.equal(ctx.foodScannerState.items[0].protein, 45);
+  assert.equal(calEl.textContent, '300 kcal');
+  assert.equal(proEl.textContent, '45 g');
+  assert.match(densityEl.textContent, /15 g prot \/ 100 kcal/);
+  assert.match(densityEl.textContent, /60% prot/);
+});
+
+test('toggleScannerAddon toggles addon, updates live totals, and saveReviewedMeal merges enabled addons', () => {
+  const calEl = { textContent: '' };
+  const proEl = { textContent: '' };
+  const carbEl = { textContent: '' };
+  const fatEl = { textContent: '' };
+  const densityEl = { textContent: '' };
+  let savedToCloud = false;
+
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([
+        ['food-total-calories', calEl],
+        ['food-total-protein', proEl],
+        ['food-total-carbs', carbEl],
+        ['food-total-fat', fatEl],
+        ['food-review-density-badge', densityEl],
+        ['food-review-meal-name', { value: 'Ensalada con pollo' }],
+        ['food-review-meal-type', { value: 'Almuerzo' }],
+      ]),
+      foodScannerState: {
+        editingMealId: null,
+        portionMultiplier: 1,
+        confidence: 'alta',
+        briefNote: '',
+        userNote: '',
+        items: [
+          {
+            id: 'i1',
+            name: 'Pollo grillado',
+            estimatedGrams: 150,
+            baseGrams: 150,
+            calories: 240,
+            baseCalories: 240,
+            protein: 45,
+            baseProtein: 45,
+            carbs: 0,
+            baseCarbs: 0,
+            fat: 5,
+            baseFat: 5,
+          },
+        ],
+        suggestedAddons: [
+          {
+            id: 'addon-1',
+            name: 'Aceite de oliva (1 cda)',
+            estimatedGrams: 10,
+            baseGrams: 10,
+            calories: 90,
+            baseCalories: 90,
+            protein: 0,
+            baseProtein: 0,
+            carbs: 0,
+            baseCarbs: 0,
+            fat: 10,
+            baseFat: 10,
+            enabled: false,
+          },
+        ],
+      },
+      renderSuggestedAddonsList: () => {},
+      closeFoodScannerModal: () => {},
+      renderNutritionView: () => {},
+      saveToCloud: () => { savedToCloud = true; },
+      showToast: () => {},
+    },
+    ['updateFoodReviewTotalsUI', 'toggleScannerAddon', 'saveReviewedMeal'],
+  );
+
+  ctx.toggleScannerAddon('addon-1');
+  assert.equal(ctx.foodScannerState.suggestedAddons[0].enabled, true);
+  assert.equal(calEl.textContent, '330 kcal');
+  assert.equal(fatEl.textContent, '15 g');
+
+  ctx.saveReviewedMeal();
+  assert.equal(savedToCloud, true);
+  assert.equal(ctx.nutritionMeals.length, 1);
+  assert.equal(ctx.nutritionMeals[0].items.length, 2);
+  assert.equal(ctx.nutritionMeals[0].totals.calories, 330);
+});
+
+test('setFoodCaptureMode safely handles null DOM elements and toggles barcode loop', () => {
+  let stoppedLoop = 0;
+  let startedLoop = 0;
+  const ctx = createScriptHarness(
+    {
+      foodScannerState: { captureMode: 'plate', items: [] },
+      stopBarcodeScanLoop: () => { stoppedLoop += 1; },
+      startBarcodeScanLoop: () => { startedLoop += 1; },
+      setScannerError: () => {},
+    },
+    ['setFoodCaptureMode'],
+  );
+
+  ctx.setFoodCaptureMode('barcode');
+  assert.equal(ctx.foodScannerState.captureMode, 'barcode');
+  assert.equal(startedLoop, 1);
+
+  ctx.setFoodCaptureMode('label');
+  assert.equal(ctx.foodScannerState.captureMode, 'label');
+  assert.ok(stoppedLoop >= 1);
+});
+
+test('reanalyzeCurrentFood uses refine mode when items exist and image fallback when items are empty', () => {
+  const refineCalls = [];
+  const imageCalls = [];
+
+  const ctxRefine = createScriptHarness(
+    {
+      elements: new Map([['food-review-user-note', { value: 'sin aceite y doble porcion' }]]),
+      foodScannerState: {
+        mealName: 'Pollo con arroz',
+        confidence: 'media',
+        briefNote: '',
+        suggestedAddons: [],
+        compressedImage: '',
+        items: [{ name: 'Pollo', estimatedGrams: 150, calories: 250, protein: 40, carbs: 0, fat: 8 }],
+      },
+      analyzeFoodRefine: (note) => refineCalls.push(note),
+      analyzeFoodImage: (...args) => imageCalls.push(args),
+      setScannerError: () => {},
+    },
+    ['reanalyzeCurrentFood'],
+  );
+
+  ctxRefine.reanalyzeCurrentFood();
+  assert.deepEqual(refineCalls, ['sin aceite y doble porcion']);
+  assert.equal(imageCalls.length, 0);
+
+  const ctxFallback = createScriptHarness(
+    {
+      elements: new Map([['food-review-user-note', { value: 'es yogur griego' }]]),
+      foodScannerState: {
+        captureMode: 'label',
+        compressedImage: 'data:image/jpeg;base64,abc=',
+        items: [],
+      },
+      analyzeFoodRefine: (note) => refineCalls.push(note),
+      analyzeFoodImage: (...args) => imageCalls.push(args),
+      setScannerError: () => {},
+    },
+    ['reanalyzeCurrentFood'],
+  );
+
+  ctxFallback.reanalyzeCurrentFood();
+  assert.equal(imageCalls.length, 1);
+  assert.equal(imageCalls[0][0], 'data:image/jpeg;base64,abc=');
+  assert.equal(imageCalls[0][1], 'es yogur griego');
+  assert.equal(imageCalls[0][2], 'label');
+});
+
+test('stale or aborted analyzeFoodImage and lookupFoodBarcode do not clear loading UI, mutate state, or restart camera', async () => {
+  let resolveFetch;
+  let capturedSignal = null;
+  let clearLoadingCalls = 0;
+  let startCameraCalls = 0;
+  let stepCalls = [];
+
+  const modalEl = { classList: { hidden: false, add() { this.hidden = true; }, remove() { this.hidden = false; }, contains(c) { return c === 'hidden' ? this.hidden : false; }, toggle() {} } };
+
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([['food-scanner-modal', modalEl]]),
+      foodScannerState: {
+        mode: 'camera',
+        captureMode: 'plate',
+        items: [],
+        suggestedAddons: [],
+        userNote: '',
+      },
+      getAnalyzeFoodEndpoint: () => 'https://example.test/api/analyze-food',
+      getBarcodeFoodEndpoint: () => 'https://example.test/api/barcode-food',
+      setScannerError: () => {},
+      setFoodScannerStep: (...args) => stepCalls.push(args),
+      clearFoodLoadingStages: () => { clearLoadingCalls += 1; },
+      stopFoodSpeechInput: () => {},
+      stopFoodCamera: () => {},
+      stopBarcodeScanLoop: () => {},
+      startFoodCamera: () => { startCameraCalls += 1; },
+      renderFoodReviewModal: () => {},
+      fetch: (_url, opts) => {
+        capturedSignal = opts?.signal || null;
+        return new Promise((resolve) => { resolveFetch = resolve; });
+      },
+    },
+    ['cancelPendingFoodScannerRequests', 'isFoodScannerRequestStale', 'applyAnalysisResponseToState', 'analyzeFoodImage', 'lookupFoodBarcode', 'closeFoodScannerModal'],
+  );
+
+  const pendingImg = ctx.analyzeFoodImage('data:image/jpeg;base64,abc=', 'nota', 'plate');
+  assert.ok(capturedSignal, 'Expected AbortSignal passed to analyzeFoodImage fetch');
+  assert.equal(capturedSignal.aborted, false);
+
+  ctx.closeFoodScannerModal();
+  assert.equal(capturedSignal.aborted, true);
+
+  resolveFetch({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      mealName: 'Stale meal',
+      items: [{ id: 'i1', name: 'Stale', estimatedGrams: 100, calories: 200, protein: 10, carbs: 20, fat: 5 }],
+    }),
+  });
+  await pendingImg;
+
+  assert.equal(ctx.foodScannerState.items.length, 0);
+  assert.equal(startCameraCalls, 0);
+  // closeFoodScannerModal called clearFoodLoadingStages once; stale settlement must not call it a second time
+  assert.equal(clearLoadingCalls, 1);
+
+  // Also verify lookupFoodBarcode superseded by modal close / newer request
+  modalEl.classList.hidden = false;
+  clearLoadingCalls = 0;
+  let resolveBarcode;
+  capturedSignal = null;
+  ctx.fetch = (_url, opts) => {
+    capturedSignal = opts?.signal || null;
+    return new Promise((resolve) => { resolveBarcode = resolve; });
+  };
+
+  const pendingBarcode = ctx.lookupFoodBarcode('7790040123456');
+  assert.ok(capturedSignal, 'Expected AbortSignal passed to lookupFoodBarcode fetch');
+  ctx.cancelPendingFoodScannerRequests();
+  assert.equal(capturedSignal.aborted, true);
+
+  resolveBarcode({
+    ok: false,
+    status: 500,
+    json: async () => ({ error: 'boom' }),
+  });
+  await pendingBarcode;
+
+  assert.equal(clearLoadingCalls, 0);
+  assert.equal(stepCalls.filter((s) => s[0] === 'capture').length, 0);
+});
+
+test('startFoodCamera keeps reqId valid when video.play throws and skips startBarcodeScanLoop if modal closes during enumerateDevices', async () => {
+  const stopped = [];
+  const fallbackEl = { classList: { hidden: true, add(c) { if (c === 'hidden') this.hidden = true; }, remove(c) { if (c === 'hidden') this.hidden = false; } } };
+  const fallbackTextEl = { textContent: '' };
+  const modalEl = { classList: { hidden: false, contains(c) { return c === 'hidden' ? this.hidden : false; } } };
+  const videoEl = {
+    srcObject: null,
+    play: async () => { throw new Error('play failed'); },
+  };
+  let loopStarts = 0;
+
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([
+        ['food-scanner-modal', modalEl],
+        ['food-camera-video', videoEl],
+        ['food-camera-fallback', fallbackEl],
+        ['food-camera-fallback-text', fallbackTextEl],
+        ['btn-capture-food', { disabled: false }],
+        ['btn-switch-food-camera', { classList: { toggle() {}, add() {} } }],
+      ]),
+      foodScannerState: { captureMode: 'barcode', items: [] },
+      startBarcodeScanLoop: () => { loopStarts += 1; },
+      stopBarcodeScanLoop: () => {},
+      navigator: {
+        mediaDevices: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ kind: 'video', stop: () => stopped.push('t1') }],
+            getVideoTracks: () => [{ kind: 'video', stop: () => stopped.push('t1') }],
+          }),
+        },
+      },
+    },
+    ['releaseFoodCameraStreamOnly'],
+  );
+
+  await ctx.startFoodCamera('environment');
+  assert.equal(fallbackEl.classList.hidden, false, 'Expected fallback shown when video.play() throws on active reqId');
+  assert.equal(stopped.length, 1);
+
+  // Now simulate modal closing while enumerateDevices is pending
+  fallbackEl.classList.hidden = true;
+  stopped.length = 0;
+  let resolveEnumerate;
+  const ctx2 = createScriptHarness(
+    {
+      elements: new Map([
+        ['food-scanner-modal', modalEl],
+        ['food-camera-video', { srcObject: null, play: async () => {} }],
+        ['food-camera-fallback', fallbackEl],
+        ['btn-capture-food', { disabled: false }],
+        ['btn-switch-food-camera', { classList: { toggle() {}, add() {} } }],
+      ]),
+      foodScannerState: { captureMode: 'barcode', items: [] },
+      startBarcodeScanLoop: () => { loopStarts += 1; },
+      stopBarcodeScanLoop: () => {},
+      navigator: {
+        mediaDevices: {
+          getUserMedia: async () => ({
+            getTracks: () => [{ kind: 'video', stop: () => stopped.push('t2') }],
+            getVideoTracks: () => [{ kind: 'video', stop: () => stopped.push('t2') }],
+          }),
+          enumerateDevices: () => new Promise((resolve) => { resolveEnumerate = resolve; }),
+        },
+      },
+    },
+    ['releaseFoodCameraStreamOnly'],
+  );
+
+  const camPromise = ctx2.startFoodCamera('environment');
+  await new Promise((r) => setTimeout(r, 0));
+  modalEl.classList.hidden = true;
+  resolveEnumerate([]);
+  await camPromise;
+
+  assert.equal(loopStarts, 0);
+  assert.ok(stopped.includes('t2'));
+});
+
+test('captureFoodFrame in barcode mode stops loop first, guards foodBarcodeScanBusy, and aborts lookup if closed mid-decode', async () => {
+  const events = [];
+  let resolveScan;
+  const modalEl = { classList: { hidden: false, contains(c) { return c === 'hidden' ? this.hidden : false; } } };
+
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([['food-scanner-modal', modalEl]]),
+      foodScannerState: { captureMode: 'barcode', items: [] },
+      setScannerError: () => {},
+      stopBarcodeScanLoop: () => {
+        events.push('stopLoop');
+        ctx.foodBarcodeScanBusy = false;
+      },
+      scanCurrentVideoFrameForBarcode: () => {
+        events.push('scanFrame');
+        return new Promise((resolve) => { resolveScan = resolve; });
+      },
+      lookupFoodBarcode: (code) => { events.push(`lookup:${code}`); },
+    },
+    ['captureFoodFrame'],
+  );
+
+  const p1 = ctx.captureFoodFrame();
+  assert.equal(events[0], 'stopLoop');
+  assert.equal(events[1], 'scanFrame');
+  assert.equal(ctx.foodBarcodeScanBusy, true);
+
+  // Concurrent capture while busy must be ignored
+  await ctx.captureFoodFrame();
+  assert.equal(events.filter((e) => e === 'scanFrame').length, 1);
+
+  modalEl.classList.hidden = true;
+  resolveScan('7790040123456');
+  await p1;
+
+  assert.equal(ctx.foodBarcodeScanBusy, false);
+  assert.equal(events.some((e) => e.startsWith('lookup:')), false);
+});
+
+test('updateReviewItemMacro divides edited values by portionMultiplier when syncing base* fields', () => {
+  const ctx = createScriptHarness({
+    foodScannerState: {
+      portionMultiplier: 1.5,
+      items: [
+        {
+          estimatedGrams: 150,
+          baseGrams: 100,
+          calories: 300,
+          baseCalories: 200,
+          protein: 30,
+          baseProtein: 20,
+          carbs: 15,
+          baseCarbs: 10,
+          fat: 15,
+          baseFat: 10,
+          fiber: 6,
+          baseFiber: 4,
+        },
+      ],
+    },
+  });
+
+  ctx.updateReviewItemMacro(0, 'calories', '450');
+  const item = ctx.foodScannerState.items[0];
+  assert.equal(item.calories, 450);
+  assert.equal(item.baseGrams, 100);
+  assert.equal(item.baseCalories, 300);
+  assert.equal(item.baseProtein, 20);
+  assert.equal(item.baseCarbs, 10);
+  assert.equal(item.baseFat, 10);
+  assert.equal(item.baseFiber, 4);
+});
+
+test('saveReviewedMeal normalizes base* fields to saved values so editNutritionMeal starts with clean 1x baseline', () => {
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([
+        ['food-review-meal-name', { value: 'Pollo 1.5x' }],
+        ['food-review-meal-type', { value: 'Almuerzo' }],
+      ]),
+      foodScannerState: {
+        editingMealId: null,
+        portionMultiplier: 1.5,
+        confidence: 'alta',
+        briefNote: '',
+        userNote: '',
+        items: [
+          {
+            id: 'i1',
+            name: 'Pollo',
+            estimatedGrams: 150,
+            baseGrams: 100,
+            calories: 300,
+            baseCalories: 200,
+            protein: 45,
+            baseProtein: 30,
+            carbs: 0,
+            baseCarbs: 0,
+            fat: 7.5,
+            baseFat: 5,
+            fiber: 3,
+            baseFiber: 2,
+          },
+        ],
+        suggestedAddons: [],
+      },
+      closeFoodScannerModal: () => {},
+      renderNutritionView: () => {},
+      saveToCloud: () => {},
+      showToast: () => {},
+    },
+    ['saveReviewedMeal'],
+  );
+
+  ctx.saveReviewedMeal();
+  const savedItem = ctx.nutritionMeals[0].items[0];
+  assert.equal(savedItem.estimatedGrams, 150);
+  assert.equal(savedItem.baseGrams, 150);
+  assert.equal(savedItem.baseCalories, 300);
+  assert.equal(savedItem.baseProtein, 45);
+  assert.equal(savedItem.baseFat, 7.5);
+  assert.equal(savedItem.baseFiber, 3);
+});
+
+test('analyzeFoodRefine preserves enabled addons retained by AI and clears userNote for next correction', async () => {
+  const userNoteInput = { value: 'sacar arroz' };
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([['food-review-user-note', userNoteInput]]),
+      foodScannerState: {
+        mealName: 'Pollo con arroz',
+        confidence: 'alta',
+        briefNote: '',
+        userNote: 'sacar arroz',
+        items: [{ id: 'i1', name: 'Pollo', estimatedGrams: 150, calories: 250, protein: 40, carbs: 0, fat: 8 }],
+        suggestedAddons: [
+          { id: 'addon-1', name: 'Aceite de oliva', estimatedGrams: 10, calories: 90, protein: 0, carbs: 0, fat: 10, fiber: 0, enabled: true },
+        ],
+      },
+      getAnalyzeFoodEndpoint: () => 'https://example.test/api/analyze-food',
+      setScannerError: () => {},
+      setFoodScannerStep: () => {},
+      clearFoodLoadingStages: () => {},
+      renderFoodReviewModal: () => {
+        userNoteInput.value = ctx.foodScannerState.userNote || '';
+      },
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          mealName: 'Pollo solo',
+          confidence: 'alta',
+          briefNote: 'Actualizado',
+          items: [{ id: 'i1', name: 'Pollo', estimatedGrams: 150, calories: 250, protein: 40, carbs: 0, fat: 8 }],
+          suggestedAddons: [
+            { id: 'addon-1', name: 'Aceite de oliva', estimatedGrams: 10, calories: 90, protein: 0, carbs: 0, fat: 10, fiber: 0 },
+          ],
+        }),
+      }),
+    },
+    ['cancelPendingFoodScannerRequests', 'isFoodScannerRequestStale', 'applyAnalysisResponseToState', 'analyzeFoodRefine'],
+  );
+
+  await ctx.analyzeFoodRefine('sacar arroz');
+  assert.equal(ctx.foodScannerState.userNote, '');
+  assert.equal(userNoteInput.value, '');
+  assert.equal(ctx.foodScannerState.suggestedAddons[0].enabled, true);
+});
+
+test('applyLabelScaleMode toggles between serving and per100g and updates items, base* fields, and totals', () => {
+  const barEl = { classList: { hidden: true, toggle(c, force) { if (c === 'hidden') this.hidden = Boolean(force); } } };
+  const textEl = { textContent: '' };
+  const btnServing = { className: '' };
+  const btn100g = { className: '' };
+  const calEl = { textContent: '' };
+  const proEl = { textContent: '' };
+  const carbEl = { textContent: '' };
+  const fatEl = { textContent: '' };
+  const densityEl = { textContent: '' };
+
+  const ctx = createScriptHarness(
+    {
+      elements: new Map([
+        ['food-label-info-bar', barEl],
+        ['food-label-info-text', textEl],
+        ['btn-label-scale-serving', btnServing],
+        ['btn-label-scale-100g', btn100g],
+        ['food-total-calories', calEl],
+        ['food-total-protein', proEl],
+        ['food-total-carbs', carbEl],
+        ['food-total-fat', fatEl],
+        ['food-review-density-badge', densityEl],
+      ]),
+      foodScannerState: {
+        portionMultiplier: 1,
+        labelScaleMode: 'serving',
+        labelInfo: {
+          servingGrams: 30,
+          servingLabel: '30 g (1 scoop)',
+          per100g: { calories: 400, protein: 80, carbs: 6.7, fat: 5, fiber: 0 },
+        },
+        suggestedAddons: [],
+        items: [
+          {
+            id: 'item-1',
+            name: 'Whey Protein',
+            estimatedGrams: 30,
+            baseGrams: 30,
+            calories: 120,
+            baseCalories: 120,
+            protein: 24,
+            baseProtein: 24,
+            carbs: 2,
+            baseCarbs: 2,
+            fat: 1.5,
+            baseFat: 1.5,
+            fiber: 0,
+            baseFiber: 0,
+          },
+        ],
+      },
+      renderFoodReviewItemsList: () => {},
+      updatePortionMultiplierUI: () => {},
+    },
+    ['updateFoodReviewTotalsUI', 'updateLabelInfoBarUI', 'applyLabelScaleMode'],
+  );
+
+  ctx.applyLabelScaleMode('per100g');
+  assert.equal(ctx.foodScannerState.labelScaleMode, 'per100g');
+  assert.equal(ctx.foodScannerState.items[0].estimatedGrams, 100);
+  assert.equal(ctx.foodScannerState.items[0].baseGrams, 100);
+  assert.equal(ctx.foodScannerState.items[0].calories, 400);
+  assert.equal(ctx.foodScannerState.items[0].baseCalories, 400);
+  assert.equal(ctx.foodScannerState.items[0].protein, 80);
+  assert.equal(calEl.textContent, '400 kcal');
+  assert.equal(barEl.classList.hidden, false);
+  assert.match(textEl.textContent, /30 g \(1 scoop\)/);
+
+  ctx.applyLabelScaleMode('serving');
+  assert.equal(ctx.foodScannerState.labelScaleMode, 'serving');
+  assert.equal(ctx.foodScannerState.items[0].estimatedGrams, 30);
+  assert.equal(ctx.foodScannerState.items[0].calories, 120);
+  assert.equal(ctx.foodScannerState.items[0].protein, 24);
+  assert.equal(calEl.textContent, '120 kcal');
 });

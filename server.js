@@ -21,6 +21,7 @@ loadEnvFile(path.join(__dirname, ".env"));
 
 const apiStateHandler = require("./api/state");
 const apiAnalyzeFoodHandler = require("./api/analyze-food");
+const apiBarcodeFoodHandler = require("./api/barcode-food");
 
 const rootDir = __dirname;
 const startPort = Number(process.env.PORT) || 3000;
@@ -91,6 +92,10 @@ function createRequestHandler() {
 
     if (url.pathname === "/api/analyze-food") {
       return apiAnalyzeFoodHandler(req, res);
+    }
+
+    if (url.pathname === "/api/barcode-food") {
+      return apiBarcodeFoodHandler(req, res);
     }
 
     if (req.method === "OPTIONS") {
