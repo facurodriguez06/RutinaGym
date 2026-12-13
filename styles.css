@@ -704,6 +704,60 @@ html:not(.dark) #food-scanner-capture-step #btn-toggle-food-flash[aria-pressed="
   color: #09090b !important;
 }
 
+/* ==========================================================================
+   FLOATING iOS GLASS BOTTOM NAVIGATION (MOBILE)
+   ========================================================================== */
+.glass-bottom-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3125rem;
+  width: min(calc(100vw - 1.5rem), 22.5rem);
+  border-radius: 9999px;
+  background-color: rgba(24, 24, 27, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+}
+
+html:not(.dark) .glass-bottom-nav {
+  background-color: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.glass-nav-item {
+  flex: 1 1 0%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1875rem;
+  padding: 0.5rem 0.25rem;
+  border-radius: 9999px;
+  color: var(--text-dim);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.glass-nav-item:active {
+  transform: scale(0.95);
+}
+
+.glass-nav-item.active {
+  background-color: rgba(255, 255, 255, 0.14);
+  color: var(--text-main);
+}
+
+html:not(.dark) .glass-nav-item.active {
+  background-color: rgba(15, 23, 42, 0.08);
+  color: #09090b;
+}
+
 /* Smooth touch scrolling inside installed PWAs (iOS / Android standalone) */
 #main-scroll-container,
 #food-scanner-body,

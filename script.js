@@ -2133,6 +2133,12 @@ function navigateTo(view) {
   const mainScroller = document.getElementById("main-scroll-container");
   if (mainScroller) mainScroller.scrollTop = 0;
 
+  document.querySelectorAll("#mobile-glass-nav .glass-nav-item").forEach((btn) => {
+    const isMatch = btn.getAttribute("data-nav-view") === view;
+    btn.classList.toggle("active", isMatch);
+    btn.setAttribute("aria-current", isMatch ? "page" : "false");
+  });
+
   // Hide all main views
   const viewIds = [
     "routine-view",

@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=9">
+    <link rel="stylesheet" href="styles.css?v=10">
 
     <style>
         /* Hide Number Input Spinners */
@@ -59,7 +59,7 @@
     <!-- Sidebar / Drawer -->
     <div id="sidebar-overlay" onclick="toggleSidebar()"
         class="fixed inset-0 bg-black/60 z-40 hidden backdrop-blur-sm transition-opacity opacity-0"></div>
-    <div id="app-content" class="hidden w-full h-full overflow-hidden flex-col relative">
+    <div id="app-content" class="hidden fixed inset-0 overflow-hidden flex-col">
 <aside id="sidebar"
         class="fixed top-0 left-0 w-64 h-[100dvh] bg-slate-900 border-r border-slate-800 z-50 transform -translate-x-full transition-transform duration-300 ease-out shadow-2xl">
         <div class="p-6 flex flex-col h-full overflow-y-auto">
@@ -1084,6 +1084,27 @@
         </section>
 
     </main>
+
+    <!-- Floating iOS Glass Bottom Navigation (Mobile) -->
+    <nav id="mobile-glass-nav" aria-label="Navegación principal"
+        class="md:hidden fixed left-1/2 -translate-x-1/2 bottom-[max(0.75rem,env(safe-area-inset-bottom,12px))] z-30 glass-bottom-nav">
+        <button type="button" data-nav-view="routine" onclick="navigateTo('routine')" class="glass-nav-item active">
+            <i data-lucide="dumbbell" class="w-5 h-5"></i>
+            <span>Rutina</span>
+        </button>
+        <button type="button" data-nav-view="nutrition" onclick="navigateTo('nutrition')" class="glass-nav-item">
+            <i data-lucide="utensils" class="w-5 h-5"></i>
+            <span>Nutrición</span>
+        </button>
+        <button type="button" data-nav-view="water" onclick="navigateTo('water')" class="glass-nav-item">
+            <i data-lucide="droplets" class="w-5 h-5"></i>
+            <span>Agua</span>
+        </button>
+        <button type="button" data-nav-view="stats" onclick="navigateTo('stats')" class="glass-nav-item">
+            <i data-lucide="bar-chart-3" class="w-5 h-5"></i>
+            <span>Progreso</span>
+        </button>
+    </nav>
 </div>
 
     <!-- Timer Modal -->
