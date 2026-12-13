@@ -1,4 +1,4 @@
-const CACHE_NAME = "gym-rutina-v30"; // Incrementar versión para forzar actualización
+const CACHE_NAME = "gym-rutina-v31"; // Incrementar versión para forzar actualización
 const urlsToCache = [
   "./",
   "./index.html",

@@ -43,7 +43,7 @@ test("nutrition-core.js and barcode-scanner.js are copied by build.js, cached in
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]barcode-scanner\.js['"]/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v30["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v31["']/);
   assert.match(swJs, /['"]\.\/nutrition-core\.js['"]/);
   assert.match(swJs, /['"]\.\/barcode-scanner\.js['"]/);
 
