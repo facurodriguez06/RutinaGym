@@ -10537,8 +10537,22 @@ async function startFoodCamera(facingMode, deviceId) {
     stopFoodCamera();
     foodCameraStream = stream;
     if (video) {
-      video.srcObject = stream;
-      await video.play().catch(() => {});
+      let activeVideo = video;
+      if (video.parentNode && typeof document.createElement === "function") {
+        const freshVideo = document.createElement("video");
+        freshVideo.id = video.id;
+        freshVideo.className = video.className;
+        freshVideo.playsInline = true;
+        freshVideo.muted = true;
+        freshVideo.autoplay = true;
+        freshVideo.setAttribute("playsinline", "");
+        freshVideo.setAttribute("muted", "");
+        freshVideo.setAttribute("autoplay", "");
+        video.parentNode.replaceChild(freshVideo, video);
+        activeVideo = freshVideo;
+      }
+      activeVideo.srcObject = stream;
+      await activeVideo.play().catch(() => {});
     }
 
     const activeVideoTrack = typeof stream.getVideoTracks === "function"
