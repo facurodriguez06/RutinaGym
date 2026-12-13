@@ -5,6 +5,7 @@ const filesToCopy = [
   'index.html',
   'script.js',
   'nutrition-core.js',
+  'barcode-scanner.js',
   'styles.css',
   'manifest.json',
   'favicon.svg',

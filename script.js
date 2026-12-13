@@ -10013,11 +10013,25 @@ let foodCameraDevices = [];
 let foodCameraDeviceIndex = 0;
 let foodCameraFacingMode = "environment";
 let foodCameraRequestSeq = 0;
+let foodScannerRequestSeq = 0;
+let foodScannerAbortController = null;
 let foodCameraFlashOn = false;
 let foodCameraSupportsFlash = false;
+let foodCameraSupportsZoom = false;
+let foodCameraZoom = 1;
+let foodCameraZoomRange = { min: 1, max: 1 };
+let foodBarcodeScanInterval = null;
+let foodBarcodeScanBusy = false;
+let foodBarcodeDetector = null;
+let foodBarcodeCanvas = null;
+let foodLoadingTimers = [];
+let foodSpeechRecognition = null;
+let foodSpeechTargetId = null;
+let foodSpeechButtonId = null;
 
 let foodScannerState = {
   mode: "camera",
+  captureMode: "plate",
   editingMealId: null,
   compressedImage: "",
   mealName: "",
@@ -10026,6 +10040,11 @@ let foodScannerState = {
   briefNote: "",
   userNote: "",
   items: [],
+  suggestedAddons: [],
+  portionMultiplier: 1,
+  labelInfo: null,
+  labelScaleMode: "serving",
+  labelServingItems: null,
 };
 
 function saveNutritionStateLocal() {
@@ -10492,14 +10511,84 @@ function setScannerError(message) {
   }
 }
 
-function setFoodScannerStep(step) {
+function clearFoodLoadingStages() {
+  if (!Array.isArray(foodLoadingTimers)) {
+    foodLoadingTimers = [];
+    return;
+  }
+  foodLoadingTimers.forEach((timerId) => clearTimeout(timerId));
+  foodLoadingTimers = [];
+}
+
+function setFoodLoadingText(title, subtitle) {
+  const titleEl = document.getElementById("food-loading-title");
+  const subtitleEl = document.getElementById("food-loading-subtitle");
+  if (titleEl && title) titleEl.textContent = title;
+  if (subtitleEl && subtitle) subtitleEl.textContent = subtitle;
+}
+
+function startFoodLoadingStages(kind = "plate") {
+  clearFoodLoadingStages();
+
+  if (kind === "barcode") {
+    setFoodLoadingText("Buscando producto...", "Consultando base de datos Open Food Facts");
+    foodLoadingTimers.push(
+      setTimeout(() => setFoodLoadingText("Procesando tabla nutricional...", "Calculando porción y macros"), 900),
+    );
+    return;
+  }
+
+  if (kind === "text") {
+    setFoodLoadingText("Interpretando descripción...", "Identificando ingredientes y cantidades");
+    foodLoadingTimers.push(
+      setTimeout(() => setFoodLoadingText("Calculando macros...", "Estimando calorías y macronutrientes"), 900),
+    );
+    return;
+  }
+
+  if (kind === "refine") {
+    setFoodLoadingText("Aplicando corrección...", "Recalculando porciones e ingredientes");
+    foodLoadingTimers.push(
+      setTimeout(() => setFoodLoadingText("Calculando macros...", "Actualizando balance nutricional"), 900),
+    );
+    return;
+  }
+
+  if (kind === "label") {
+    setFoodLoadingText("Leyendo etiqueta nutricional...", "Extrayendo valores por porción y 100 g");
+    foodLoadingTimers.push(
+      setTimeout(() => setFoodLoadingText("Estimando porciones...", "Validando equivalencias calóricas"), 900),
+      setTimeout(() => setFoodLoadingText("Calculando macros...", "Preparando resumen nutricional"), 1800),
+    );
+    return;
+  }
+
+  setFoodLoadingText("Identificando alimentos...", "Analizando composición del plato");
+  foodLoadingTimers.push(
+    setTimeout(() => setFoodLoadingText("Estimando porciones...", "Calculando gramos aproximados"), 900),
+    setTimeout(() => setFoodLoadingText("Calculando macros...", "Verificando calorías, proteínas, carbos y grasas"), 1800),
+  );
+}
+
+function setFoodScannerStep(step, loadingKind) {
   const modal = document.getElementById("food-scanner-modal");
   const headerEl = document.getElementById("food-scanner-header");
   const bodyEl = document.getElementById("food-scanner-body");
   const captureEl = document.getElementById("food-scanner-capture-step");
+  const textEl = document.getElementById("food-scanner-text-step");
   const loadingEl = document.getElementById("food-scanner-loading");
   const reviewEl = document.getElementById("food-scanner-review-step");
   const footerEl = document.getElementById("food-scanner-footer");
+
+  if (step !== "loading" && typeof clearFoodLoadingStages === "function") {
+    clearFoodLoadingStages();
+  }
+  if (step !== "capture" && typeof stopBarcodeScanLoop === "function") {
+    stopBarcodeScanLoop();
+  }
+  if (typeof stopFoodSpeechInput === "function") {
+    stopFoodSpeechInput();
+  }
 
   const isCapture = step === "capture";
   if (modal) modal.classList.toggle("scanner-capture-mode", isCapture);
@@ -10513,9 +10602,48 @@ function setFoodScannerStep(step) {
   }
 
   if (captureEl) captureEl.classList.toggle("hidden", !isCapture);
+  if (textEl) textEl.classList.toggle("hidden", step !== "text");
   if (loadingEl) loadingEl.classList.toggle("hidden", step !== "loading");
   if (reviewEl) reviewEl.classList.toggle("hidden", step !== "review");
   if (footerEl) footerEl.classList.toggle("hidden", step !== "review");
+
+  if (step === "loading" && typeof startFoodLoadingStages === "function") {
+    startFoodLoadingStages(loadingKind || foodScannerState.captureMode || "plate");
+  }
+}
+
+function updateFoodZoomControlsUI() {
+  const controls = document.getElementById("food-zoom-controls");
+  const btn1x = document.getElementById("btn-zoom-food-1x");
+  const btn2x = document.getElementById("btn-zoom-food-2x");
+  if (!controls) return;
+  controls.classList.toggle("hidden", !foodCameraSupportsZoom);
+  const is2x = Number(foodCameraZoom) >= 1.5;
+  if (btn1x) {
+    btn1x.className = `px-2.5 py-1 rounded-full text-[11px] font-mono font-bold transition-colors ${
+      !is2x ? "bg-white text-black" : "text-white/80 hover:text-white"
+    }`;
+  }
+  if (btn2x) {
+    btn2x.className = `px-2.5 py-1 rounded-full text-[11px] font-mono font-bold transition-colors ${
+      is2x ? "bg-white text-black" : "text-white/80 hover:text-white"
+    }`;
+  }
+}
+
+async function setFoodCameraZoom(factor) {
+  const track = foodCameraStream?.getVideoTracks?.()[0];
+  if (!track || typeof track.applyConstraints !== "function") return;
+  const minZoom = Number(foodCameraZoomRange?.min) || 1;
+  const maxZoom = Number(foodCameraZoomRange?.max) || 1;
+  const targetZoom = Math.min(maxZoom, Math.max(minZoom, Number(factor) || 1));
+  try {
+    await track.applyConstraints({ advanced: [{ zoom: targetZoom }] });
+    foodCameraZoom = Number(factor) || 1;
+    updateFoodZoomControlsUI();
+  } catch (err) {
+    console.warn("Zoom constraint failed:", err);
+  }
 }
 
 function updateFoodFlashButtonUI() {
@@ -10552,8 +10680,34 @@ async function toggleFoodCameraFlash() {
   }
 }
 
-function stopFoodCamera() {
-  foodCameraRequestSeq += 1;
+function cancelPendingFoodScannerRequests() {
+  foodScannerRequestSeq += 1;
+  if (foodScannerAbortController) {
+    try {
+      foodScannerAbortController.abort();
+    } catch (_) {}
+    foodScannerAbortController = null;
+  }
+}
+
+function isFoodScannerRequestStale(opSeq, controller) {
+  if (controller?.signal?.aborted) return true;
+  if (opSeq !== foodScannerRequestSeq) return true;
+  const modal = document.getElementById("food-scanner-modal");
+  if (modal && modal.classList.contains("hidden")) return true;
+  return false;
+}
+
+function stopBarcodeScanLoop() {
+  if (foodBarcodeScanInterval) {
+    clearInterval(foodBarcodeScanInterval);
+    foodBarcodeScanInterval = null;
+  }
+  foodBarcodeScanBusy = false;
+}
+
+function releaseFoodCameraStreamOnly() {
+  if (typeof stopBarcodeScanLoop === "function") stopBarcodeScanLoop();
   if (foodCameraStream) {
     foodCameraStream.getTracks().forEach((track) => {
       try {
@@ -10569,16 +10723,29 @@ function stopFoodCamera() {
   }
   foodCameraFlashOn = false;
   foodCameraSupportsFlash = false;
+  foodCameraSupportsZoom = false;
+  foodCameraZoom = 1;
+  foodCameraZoomRange = { min: 1, max: 1 };
   if (typeof updateFoodFlashButtonUI === "function") updateFoodFlashButtonUI();
+  if (typeof updateFoodZoomControlsUI === "function") updateFoodZoomControlsUI();
   const video = document.getElementById("food-camera-video");
   if (video) {
     video.srcObject = null;
   }
 }
 
+function stopFoodCamera() {
+  foodCameraRequestSeq += 1;
+  if (typeof releaseFoodCameraStreamOnly === "function") {
+    releaseFoodCameraStreamOnly();
+  }
+}
+
 async function startFoodCamera(facingMode, deviceId) {
-  stopFoodCamera();
   const reqId = ++foodCameraRequestSeq;
+  if (typeof releaseFoodCameraStreamOnly === "function") {
+    releaseFoodCameraStreamOnly();
+  }
   const fallbackEl = document.getElementById("food-camera-fallback");
   const fallbackTextEl = document.getElementById("food-camera-fallback-text");
   const video = document.getElementById("food-camera-video");
@@ -10616,7 +10783,9 @@ async function startFoodCamera(facingMode, deviceId) {
       return;
     }
 
-    stopFoodCamera();
+    if (typeof releaseFoodCameraStreamOnly === "function") {
+      releaseFoodCameraStreamOnly();
+    }
     foodCameraStream = stream;
     if (video) {
       let activeVideo = video;
@@ -10634,7 +10803,13 @@ async function startFoodCamera(facingMode, deviceId) {
         activeVideo = freshVideo;
       }
       activeVideo.srcObject = stream;
-      await activeVideo.play().catch(() => {});
+      if (reqId !== foodCameraRequestSeq || !modal || modal.classList.contains("hidden")) {
+        if (typeof releaseFoodCameraStreamOnly === "function") releaseFoodCameraStreamOnly();
+        return;
+      }
+      if (typeof activeVideo.play === "function") {
+        await activeVideo.play();
+      }
     }
 
     const activeVideoTrack = typeof stream.getVideoTracks === "function"
@@ -10648,6 +10823,21 @@ async function startFoodCamera(facingMode, deviceId) {
     foodCameraFlashOn = false;
     if (typeof updateFoodFlashButtonUI === "function") updateFoodFlashButtonUI();
 
+    const hasZoomCaps = Boolean(
+      caps &&
+      caps.zoom &&
+      typeof caps.zoom.max === "number" &&
+      caps.zoom.max > (Number(caps.zoom.min) || 1) &&
+      activeVideoTrack &&
+      typeof activeVideoTrack.applyConstraints === "function",
+    );
+    foodCameraSupportsZoom = hasZoomCaps;
+    foodCameraZoom = 1;
+    foodCameraZoomRange = hasZoomCaps
+      ? { min: Number(caps.zoom.min) || 1, max: Number(caps.zoom.max) }
+      : { min: 1, max: 1 };
+    if (typeof updateFoodZoomControlsUI === "function") updateFoodZoomControlsUI();
+
     if (typeof navigator.mediaDevices.enumerateDevices === "function") {
       try {
         const devices = await navigator.mediaDevices.enumerateDevices();
@@ -10659,8 +10849,18 @@ async function startFoodCamera(facingMode, deviceId) {
         if (switchBtn) switchBtn.classList.add("hidden");
       }
     }
+
+    if (reqId !== foodCameraRequestSeq || !modal || modal.classList.contains("hidden")) {
+      if (typeof releaseFoodCameraStreamOnly === "function") releaseFoodCameraStreamOnly();
+      return;
+    }
+
+    if (foodScannerState?.captureMode === "barcode" && typeof startBarcodeScanLoop === "function") {
+      startBarcodeScanLoop();
+    }
   } catch (err) {
     if (reqId !== foodCameraRequestSeq) return;
+    if (typeof releaseFoodCameraStreamOnly === "function") releaseFoodCameraStreamOnly();
     console.warn("Food camera error:", err);
     if (fallbackTextEl) {
       fallbackTextEl.textContent = "Permiso de cámara denegado o cámara no disponible. Podés elegir una imagen desde tu galería.";
@@ -10678,6 +10878,150 @@ function switchFoodCamera() {
     foodCameraFacingMode = foodCameraFacingMode === "environment" ? "user" : "environment";
     startFoodCamera(foodCameraFacingMode);
   }
+}
+
+function setFoodCaptureMode(mode) {
+  if (typeof cancelPendingFoodScannerRequests === "function") cancelPendingFoodScannerRequests();
+  const nextMode = mode === "barcode" || mode === "label" ? mode : "plate";
+  foodScannerState.captureMode = nextMode;
+  if (typeof setScannerError === "function") setScannerError("");
+
+  const badge = document.getElementById("food-capture-badge");
+  if (badge) {
+    badge.textContent =
+      nextMode === "barcode"
+        ? "Escaneá el código"
+        : nextMode === "label"
+          ? "Encuadrá la etiqueta"
+          : "Encuadrá tu plato";
+  }
+
+  const framingGuide = document.getElementById("food-framing-guide");
+  const framingReticle = document.getElementById("food-framing-reticle");
+  const framingHint = document.getElementById("food-framing-hint");
+  const barcodeGuide = document.getElementById("food-barcode-guide");
+  const barcodeManualBar = document.getElementById("food-barcode-manual-bar");
+  const barcodeNotFound = document.getElementById("food-barcode-not-found");
+  const preNoteInput = document.getElementById("food-pre-note-input");
+
+  if (framingGuide) framingGuide.classList.toggle("hidden", nextMode === "barcode");
+  if (barcodeGuide) barcodeGuide.classList.toggle("hidden", nextMode !== "barcode");
+  if (barcodeManualBar) barcodeManualBar.classList.toggle("hidden", nextMode !== "barcode");
+  if (barcodeNotFound) barcodeNotFound.classList.add("hidden");
+  if (preNoteInput) preNoteInput.classList.toggle("hidden", nextMode === "barcode");
+
+  if (framingReticle) {
+    framingReticle.className = nextMode === "label"
+      ? "relative w-[68%] max-w-[260px] aspect-[3/4] transition-all duration-200"
+      : "relative w-[74%] max-w-[320px] aspect-square transition-all duration-200";
+  }
+  if (framingHint) {
+    framingHint.textContent = nextMode === "label"
+      ? "Encuadrá la tabla nutricional nítida"
+      : "Encuadrá el plato con buena luz";
+  }
+
+  const selector = document.getElementById("food-capture-mode-selector");
+  if (selector && typeof selector.querySelectorAll === "function") {
+    selector.querySelectorAll("button[data-capture-mode]").forEach((btn) => {
+      const btnMode = btn.getAttribute("data-capture-mode");
+      const active = btnMode === nextMode;
+      btn.className = active
+        ? "py-2 px-2 rounded-lg text-xs font-semibold transition-colors bg-emerald-500 text-white"
+        : "py-2 px-2 rounded-lg text-xs font-semibold transition-colors text-zinc-300 hover:text-white";
+    });
+  }
+
+  if (nextMode === "barcode") {
+    if (typeof startBarcodeScanLoop === "function") startBarcodeScanLoop();
+  } else {
+    if (typeof stopBarcodeScanLoop === "function") stopBarcodeScanLoop();
+  }
+}
+
+async function scanCurrentVideoFrameForBarcode() {
+  const video = document.getElementById("food-camera-video");
+  const scannerCore = typeof window !== "undefined" ? window.BarcodeScannerCore : null;
+  if (!video || !video.videoWidth || !video.videoHeight || !scannerCore?.detectBarcodeFromCanvas) {
+    return null;
+  }
+
+  const maxDim = 800;
+  const scale = Math.min(1, maxDim / Math.max(video.videoWidth, video.videoHeight));
+  const targetW = Math.max(1, Math.round(video.videoWidth * scale));
+  const targetH = Math.max(1, Math.round(video.videoHeight * scale));
+
+  if (!foodBarcodeCanvas && typeof document.createElement === "function") {
+    foodBarcodeCanvas = document.createElement("canvas");
+  }
+  if (!foodBarcodeCanvas) return null;
+
+  foodBarcodeCanvas.width = targetW;
+  foodBarcodeCanvas.height = targetH;
+  const ctx = foodBarcodeCanvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, targetW, targetH);
+
+  if (!foodBarcodeDetector && typeof scannerCore.createBarcodeDetectorIfSupported === "function") {
+    foodBarcodeDetector = scannerCore.createBarcodeDetectorIfSupported();
+  }
+  return scannerCore.detectBarcodeFromCanvas(foodBarcodeCanvas, foodBarcodeDetector);
+}
+
+function startBarcodeScanLoop() {
+  stopBarcodeScanLoop();
+  const scannerCore = typeof window !== "undefined" ? window.BarcodeScannerCore : null;
+  if (!scannerCore || typeof scannerCore.detectBarcodeFromCanvas !== "function") return;
+  if (!foodBarcodeDetector && typeof scannerCore.createBarcodeDetectorIfSupported === "function") {
+    foodBarcodeDetector = scannerCore.createBarcodeDetectorIfSupported();
+  }
+
+  foodBarcodeScanInterval = setInterval(async () => {
+    if (foodScannerState.captureMode !== "barcode" || foodBarcodeScanBusy || !foodCameraStream) return;
+    const modal = document.getElementById("food-scanner-modal");
+    const captureEl = document.getElementById("food-scanner-capture-step");
+    if (!modal || modal.classList.contains("hidden") || !captureEl || captureEl.classList.contains("hidden")) {
+      return;
+    }
+
+    const opSeq = foodScannerRequestSeq;
+    foodBarcodeScanBusy = true;
+    try {
+      const code = await scanCurrentVideoFrameForBarcode();
+      if (
+        code &&
+        opSeq === foodScannerRequestSeq &&
+        foodScannerState.captureMode === "barcode" &&
+        !modal.classList.contains("hidden")
+      ) {
+        stopBarcodeScanLoop();
+        await lookupFoodBarcode(code);
+      }
+    } catch (_) {
+      // Ignore transient frame decode errors
+    } finally {
+      foodBarcodeScanBusy = false;
+    }
+  }, 250);
+}
+
+function retryBarcodeScan() {
+  const notFoundBox = document.getElementById("food-barcode-not-found");
+  if (notFoundBox) notFoundBox.classList.add("hidden");
+  setScannerError("");
+  if (foodScannerState.captureMode === "barcode") {
+    startBarcodeScanLoop();
+  }
+}
+
+function switchToLabelFromBarcodeError() {
+  setFoodCaptureMode("label");
+}
+
+function submitManualBarcode() {
+  const input = document.getElementById("food-manual-barcode-input");
+  const code = (input?.value || "").trim();
+  lookupFoodBarcode(code);
 }
 
 function triggerFoodGalleryPicker() {
@@ -10702,7 +11046,37 @@ function compressImageToJpegDataUrl(source, sourceWidth, sourceHeight) {
   return canvas.toDataURL("image/jpeg", 0.78);
 }
 
-function captureFoodFrame() {
+async function captureFoodFrame() {
+  if (foodScannerState.captureMode === "barcode") {
+    if (foodBarcodeScanBusy) return;
+    const opSeq = foodScannerRequestSeq;
+    setScannerError("");
+    stopBarcodeScanLoop();
+    foodBarcodeScanBusy = true;
+    let code = null;
+    try {
+      code = await scanCurrentVideoFrameForBarcode();
+    } catch (_) {
+      code = null;
+    } finally {
+      foodBarcodeScanBusy = false;
+    }
+    const modal = document.getElementById("food-scanner-modal");
+    if (
+      opSeq !== foodScannerRequestSeq ||
+      (modal && modal.classList.contains("hidden")) ||
+      foodScannerState.captureMode !== "barcode"
+    ) {
+      return;
+    }
+    if (code) {
+      lookupFoodBarcode(code);
+    } else {
+      setScannerError("No se detectó un código de barras. Alinealo al recuadro o ingresalo manualmente.");
+    }
+    return;
+  }
+
   const video = document.getElementById("food-camera-video");
   if (!video || !video.videoWidth || !video.videoHeight) {
     setScannerError("La cámara todavía se está inicializando. Intentá de nuevo o elegí una imagen de la galería.");
@@ -10713,9 +11087,10 @@ function captureFoodFrame() {
   stopFoodCamera();
 
   const preNote = document.getElementById("food-pre-note-input")?.value?.trim() || "";
+  const analysisMode = foodScannerState.captureMode === "label" ? "label" : "plate";
   foodScannerState.compressedImage = dataUrl;
   foodScannerState.userNote = preNote;
-  analyzeFoodImage(dataUrl, preNote);
+  analyzeFoodImage(dataUrl, preNote, analysisMode);
 }
 
 function handleFoodGallerySelect(event) {
@@ -10726,13 +11101,55 @@ function handleFoodGallerySelect(event) {
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
+      if (foodScannerState.captureMode === "barcode" && window.BarcodeScannerCore?.detectBarcodeFromCanvas) {
+        if (foodBarcodeScanBusy) return;
+        const opSeq = foodScannerRequestSeq;
+        stopBarcodeScanLoop();
+        foodBarcodeScanBusy = true;
+        let detected = null;
+        try {
+          const maxDim = 800;
+          const w = img.naturalWidth || img.width || 1;
+          const h = img.naturalHeight || img.height || 1;
+          const scale = Math.min(1, maxDim / Math.max(w, h));
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, Math.round(w * scale));
+          canvas.height = Math.max(1, Math.round(h * scale));
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const detector = window.BarcodeScannerCore.createBarcodeDetectorIfSupported?.() || null;
+            detected = await window.BarcodeScannerCore.detectBarcodeFromCanvas(canvas, detector);
+          }
+        } catch (_) {
+          // Fall through to label/plate notice or image analysis
+        } finally {
+          foodBarcodeScanBusy = false;
+        }
+        const modal = document.getElementById("food-scanner-modal");
+        if (
+          opSeq !== foodScannerRequestSeq ||
+          (modal && modal.classList.contains("hidden")) ||
+          foodScannerState.captureMode !== "barcode"
+        ) {
+          return;
+        }
+        if (detected) {
+          lookupFoodBarcode(detected);
+          return;
+        }
+        setScannerError("No se detectó un código de barras en la imagen. Probá en modo Etiqueta o ingresá el código.");
+        return;
+      }
+
       const dataUrl = compressImageToJpegDataUrl(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
       stopFoodCamera();
       const preNote = document.getElementById("food-pre-note-input")?.value?.trim() || "";
+      const analysisMode = foodScannerState.captureMode === "label" ? "label" : "plate";
       foodScannerState.compressedImage = dataUrl;
       foodScannerState.userNote = preNote;
-      analyzeFoodImage(dataUrl, preNote);
+      analyzeFoodImage(dataUrl, preNote, analysisMode);
     };
     img.onerror = () => {
       setScannerError("No se pudo leer la imagen seleccionada.");
@@ -10766,12 +11183,137 @@ function getAnalyzeFoodEndpoint() {
   return null;
 }
 
-async function analyzeFoodImage(dataUrl, userNote = "") {
+function getBarcodeFoodEndpoint() {
+  const customUrl = getCloudApiBaseUrl();
+  if (customUrl) {
+    return `${customUrl.replace(/\/+$/, "")}/api/barcode-food`;
+  }
+  if (window.__CLOUD_API_URL__) {
+    return `${window.__CLOUD_API_URL__.replace(/\/+$/, "")}/api/barcode-food`;
+  }
+  const isNative = Boolean(window.Capacitor?.isNativePlatform?.());
+  if (
+    !isNative &&
+    typeof window !== "undefined" &&
+    window.location &&
+    /^https?:$/i.test(window.location.protocol) &&
+    window.location.origin !== "null"
+  ) {
+    return `${window.location.origin}/api/barcode-food`;
+  }
+  return null;
+}
+
+function applyAnalysisResponseToState(data, extras = {}) {
+  foodScannerState.mealName = data.mealName || extras.defaultMealName || "Comida escaneada";
+  foodScannerState.confidence = data.confidence || "media";
+  foodScannerState.briefNote = data.briefNote || "";
+  if (extras.userNote !== undefined) foodScannerState.userNote = extras.userNote;
+  foodScannerState.items = Array.isArray(data.items)
+    ? data.items.map((item) => ({ ...item }))
+    : [];
+  foodScannerState.suggestedAddons = Array.isArray(data.suggestedAddons)
+    ? data.suggestedAddons.map((addon) => ({ ...addon, enabled: Boolean(addon.enabled) }))
+    : [];
+  foodScannerState.labelInfo = data.labelInfo || null;
+  foodScannerState.labelScaleMode = "serving";
+  foodScannerState.labelServingItems = foodScannerState.labelInfo
+    ? foodScannerState.items.map((item) => ({ ...item }))
+    : null;
+  foodScannerState.portionMultiplier = 1;
+}
+
+async function lookupFoodBarcode(rawCode) {
+  const code = String(rawCode || "").trim();
+  if (!/^\d{8,14}$/.test(code)) {
+    setScannerError("Ingresá un código de barras válido de 8 a 14 dígitos.");
+    return;
+  }
+
+  if (typeof cancelPendingFoodScannerRequests === "function") {
+    cancelPendingFoodScannerRequests();
+  }
+  const opSeq = ++foodScannerRequestSeq;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  foodScannerAbortController = controller;
+
   setScannerError("");
-  setFoodScannerStep("loading");
+  const notFoundBox = document.getElementById("food-barcode-not-found");
+  if (notFoundBox) notFoundBox.classList.add("hidden");
+  stopBarcodeScanLoop();
+  setFoodScannerStep("loading", "barcode");
+
+  const endpoint = getBarcodeFoodEndpoint();
+  if (!endpoint) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
+    setScannerError("No hay un servidor configurado para buscar códigos de barras.");
+    setFoodScannerStep("capture");
+    return;
+  }
+
+  try {
+    const response = await fetch(`${endpoint}?code=${encodeURIComponent(code)}`, {
+      method: "GET",
+      signal: controller?.signal,
+    });
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
+
+    const data = await response.json().catch(() => ({}));
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
+
+    if (response.status === 404 || data?.errorCode === "PRODUCT_NOT_FOUND") {
+      setFoodScannerStep("capture");
+      const notFoundEl = document.getElementById("food-barcode-not-found");
+      const notFoundText = document.getElementById("food-barcode-not-found-text");
+      if (notFoundText) {
+        notFoundText.textContent = data?.error || "Producto no encontrado. Escaneá la etiqueta nutricional.";
+      }
+      if (notFoundEl) notFoundEl.classList.remove("hidden");
+      return;
+    }
+
+    if (!response.ok) {
+      setScannerError(data?.error || `No se pudo consultar el código (HTTP ${response.status}).`);
+      setFoodScannerStep("capture");
+      return;
+    }
+
+    stopFoodCamera();
+    foodScannerState.mode = "barcode";
+    foodScannerState.compressedImage = "";
+    applyAnalysisResponseToState(data, { defaultMealName: "Producto escaneado", userNote: "" });
+    foodScannerState.confidence = data.confidence || "alta";
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+  } catch (err) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    if (isFoodScannerRequestStale(opSeq, controller) || err?.name === "AbortError") return;
+    console.warn("lookupFoodBarcode error:", err);
+    clearFoodLoadingStages();
+    setScannerError("Error de conexión al buscar el producto. Verificá tu conexión o probá Escanear etiqueta.");
+    setFoodScannerStep("capture");
+  }
+}
+
+async function analyzeFoodImage(dataUrl, userNote = "", captureMode = "plate") {
+  const mode = captureMode === "label" ? "label" : "plate";
+  if (typeof cancelPendingFoodScannerRequests === "function") {
+    cancelPendingFoodScannerRequests();
+  }
+  const opSeq = ++foodScannerRequestSeq;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  foodScannerAbortController = controller;
+
+  setScannerError("");
+  setFoodScannerStep("loading", mode);
 
   const endpoint = getAnalyzeFoodEndpoint();
   if (!endpoint) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
     setScannerError("No hay un servidor de análisis configurado. Podés cargar la comida manualmente.");
     foodScannerState.items = foodScannerState.items.length ? foodScannerState.items : [createEmptyReviewItem()];
     setFoodScannerStep("review");
@@ -10783,10 +11325,15 @@ async function analyzeFoodImage(dataUrl, userNote = "") {
     const response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ image: dataUrl, userNote }),
+      body: JSON.stringify({ mode, image: dataUrl, userNote }),
+      signal: controller?.signal,
     });
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
 
     const data = await response.json().catch(() => ({}));
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
     if (!response.ok) {
       const errMsg = data?.error || `No se pudo analizar la imagen (HTTP ${response.status}).`;
       setScannerError(errMsg);
@@ -10800,18 +11347,18 @@ async function analyzeFoodImage(dataUrl, userNote = "") {
       return;
     }
 
-    foodScannerState.mealName = data.mealName || "Comida escaneada";
-    foodScannerState.confidence = data.confidence || "media";
-    foodScannerState.briefNote = data.briefNote || "";
-    foodScannerState.userNote = userNote || "";
-    foodScannerState.items = Array.isArray(data.items)
-      ? data.items.map((item) => ({ ...item }))
-      : [];
+    applyAnalysisResponseToState(data, {
+      defaultMealName: mode === "label" ? "Producto de etiqueta" : "Comida escaneada",
+      userNote: userNote || "",
+    });
 
     setFoodScannerStep("review");
     renderFoodReviewModal();
   } catch (err) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    if (isFoodScannerRequestStale(opSeq, controller) || err?.name === "AbortError") return;
     console.warn("analyzeFoodImage error:", err);
+    clearFoodLoadingStages();
     setScannerError("Error de conexión al analizar la imagen. Verificá tu conexión o cargala manualmente.");
     if (foodScannerState.items.length > 0) {
       setFoodScannerStep("review");
@@ -10823,12 +11370,281 @@ async function analyzeFoodImage(dataUrl, userNote = "") {
   }
 }
 
+async function analyzeFoodText(text) {
+  const cleanText = String(text || "").trim();
+  if (!cleanText) {
+    setScannerError("Describí la comida antes de analizar.");
+    return;
+  }
+
+  if (typeof cancelPendingFoodScannerRequests === "function") {
+    cancelPendingFoodScannerRequests();
+  }
+  const opSeq = ++foodScannerRequestSeq;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  foodScannerAbortController = controller;
+
+  setScannerError("");
+  setFoodScannerStep("loading", "text");
+
+  const endpoint = getAnalyzeFoodEndpoint();
+  if (!endpoint) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
+    setScannerError("No hay un servidor de análisis configurado. Podés cargar la comida manualmente.");
+    setFoodScannerStep("text");
+    return;
+  }
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "text", text: cleanText }),
+      signal: controller?.signal,
+    });
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
+
+    const data = await response.json().catch(() => ({}));
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
+
+    if (!response.ok) {
+      setScannerError(data?.error || `No se pudo analizar la descripción (HTTP ${response.status}).`);
+      setFoodScannerStep("text");
+      return;
+    }
+
+    foodScannerState.mode = "text";
+    foodScannerState.compressedImage = "";
+    applyAnalysisResponseToState(data, { defaultMealName: "Comida descripta", userNote: cleanText });
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+  } catch (err) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    if (isFoodScannerRequestStale(opSeq, controller) || err?.name === "AbortError") return;
+    console.warn("analyzeFoodText error:", err);
+    clearFoodLoadingStages();
+    setScannerError("Error de conexión al analizar la descripción. Verificá tu conexión o cargala manualmente.");
+    setFoodScannerStep("text");
+  }
+}
+
+async function analyzeFoodRefine(correction) {
+  const cleanCorrection = String(correction || "").trim();
+  if (!cleanCorrection) {
+    setScannerError("Escribí qué querés corregir o aclarar para re-analizar.");
+    return;
+  }
+
+  if (typeof cancelPendingFoodScannerRequests === "function") {
+    cancelPendingFoodScannerRequests();
+  }
+  const opSeq = ++foodScannerRequestSeq;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  foodScannerAbortController = controller;
+
+  setScannerError("");
+  setFoodScannerStep("loading", "refine");
+
+  const endpoint = getAnalyzeFoodEndpoint();
+  if (!endpoint) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
+    setScannerError("No hay un servidor de análisis configurado.");
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+    return;
+  }
+
+  const prevAddons = Array.isArray(foodScannerState.suggestedAddons) ? foodScannerState.suggestedAddons : [];
+  const prevEnabledAddonIds = new Set(
+    prevAddons.filter((a) => a && a.enabled === true && a.id).map((a) => String(a.id)),
+  );
+  const prevEnabledAddonNames = new Set(
+    prevAddons
+      .filter((a) => a && a.enabled === true && a.name)
+      .map((a) => String(a.name).trim().toLowerCase()),
+  );
+
+  const previousAnalysis = {
+    mealName: foodScannerState.mealName || "",
+    items: Array.isArray(foodScannerState.items) ? foodScannerState.items : [],
+    confidence: foodScannerState.confidence || "media",
+    briefNote: foodScannerState.briefNote || "",
+    suggestedAddons: prevAddons,
+  };
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "refine",
+        previousAnalysis,
+        correction: cleanCorrection,
+      }),
+      signal: controller?.signal,
+    });
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
+
+    const data = await response.json().catch(() => ({}));
+    if (isFoodScannerRequestStale(opSeq, controller)) return;
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    clearFoodLoadingStages();
+
+    if (!response.ok) {
+      setScannerError(data?.error || `No se pudo corregir el análisis (HTTP ${response.status}).`);
+      setFoodScannerStep("review");
+      renderFoodReviewModal();
+      return;
+    }
+
+    const mergedAddons = Array.isArray(data.suggestedAddons)
+      ? data.suggestedAddons.map((addon) => {
+          if (!addon || typeof addon !== "object") return addon;
+          const wasEnabled =
+            (addon.id && prevEnabledAddonIds.has(String(addon.id))) ||
+            (addon.name && prevEnabledAddonNames.has(String(addon.name).trim().toLowerCase()));
+          return {
+            ...addon,
+            enabled: addon.enabled === true || Boolean(wasEnabled),
+          };
+        })
+      : [];
+
+    applyAnalysisResponseToState(
+      { ...data, suggestedAddons: mergedAddons },
+      {
+        defaultMealName: foodScannerState.mealName || "Comida corregida",
+        userNote: "",
+      },
+    );
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+  } catch (err) {
+    if (foodScannerAbortController === controller) foodScannerAbortController = null;
+    if (isFoodScannerRequestStale(opSeq, controller) || err?.name === "AbortError") return;
+    console.warn("analyzeFoodRefine error:", err);
+    clearFoodLoadingStages();
+    setScannerError("Error de conexión al corregir el análisis.");
+    setFoodScannerStep("review");
+    renderFoodReviewModal();
+  }
+}
+
+function submitFoodTextDescription() {
+  const input = document.getElementById("food-text-description-input");
+  const text = (input?.value || "").trim();
+  analyzeFoodText(text);
+}
+
+function updateSpeechButtonsVisibility() {
+  const hasSpeech =
+    typeof window !== "undefined" &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  ["btn-voice-food-text", "btn-voice-food-refine"].forEach((id) => {
+    const btn = document.getElementById(id);
+    if (btn) btn.classList.toggle("hidden", !hasSpeech);
+  });
+}
+
+function resetSpeechButtonUI(buttonId, isListening) {
+  if (!buttonId) return;
+  const btn = document.getElementById(buttonId);
+  if (!btn) return;
+  btn.setAttribute("aria-pressed", isListening ? "true" : "false");
+  btn.classList.toggle("border-red-500/60", isListening);
+  btn.classList.toggle("text-red-400", isListening);
+  const label = btn.querySelector("span");
+  if (label) label.textContent = isListening ? "Escuchando..." : "Dictar";
+}
+
+function stopFoodSpeechInput() {
+  if (foodSpeechRecognition) {
+    const rec = foodSpeechRecognition;
+    foodSpeechRecognition = null;
+    try {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      if (typeof rec.stop === "function") rec.stop();
+    } catch (_) {}
+  }
+  if (foodSpeechButtonId) {
+    resetSpeechButtonUI(foodSpeechButtonId, false);
+  }
+  foodSpeechTargetId = null;
+  foodSpeechButtonId = null;
+}
+
+function toggleFoodSpeechInput(inputId, buttonId) {
+  const SpeechRec = typeof window !== "undefined"
+    ? (window.SpeechRecognition || window.webkitSpeechRecognition)
+    : null;
+  if (!SpeechRec) return;
+
+  if (foodSpeechRecognition && foodSpeechTargetId === inputId) {
+    stopFoodSpeechInput();
+    return;
+  }
+
+  stopFoodSpeechInput();
+  const inputEl = document.getElementById(inputId);
+  if (!inputEl) return;
+
+  try {
+    const recognition = new SpeechRec();
+    recognition.lang = "es-AR";
+    recognition.interimResults = false;
+    recognition.continuous = false;
+
+    foodSpeechRecognition = recognition;
+    foodSpeechTargetId = inputId;
+    foodSpeechButtonId = buttonId;
+    resetSpeechButtonUI(buttonId, true);
+
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event?.results || [])
+        .map((res) => res?.[0]?.transcript || "")
+        .join(" ")
+        .trim();
+      if (transcript && inputEl) {
+        const prev = (inputEl.value || "").trim();
+        inputEl.value = prev ? `${prev} ${transcript}` : transcript;
+      }
+    };
+    recognition.onerror = () => {
+      stopFoodSpeechInput();
+    };
+    recognition.onend = () => {
+      stopFoodSpeechInput();
+    };
+
+    recognition.start();
+  } catch (err) {
+    console.warn("SpeechRecognition error:", err);
+    stopFoodSpeechInput();
+  }
+}
+
 function reanalyzeCurrentFood() {
-  if (!foodScannerState.compressedImage) return;
   const noteInput = document.getElementById("food-review-user-note");
   const userNote = noteInput ? noteInput.value.trim() : "";
+  if (!userNote) {
+    setScannerError("Escribí qué querés corregir o aclarar para re-analizar.");
+    return;
+  }
   foodScannerState.userNote = userNote;
-  analyzeFoodImage(foodScannerState.compressedImage, userNote);
+
+  if (Array.isArray(foodScannerState.items) && foodScannerState.items.length > 0) {
+    analyzeFoodRefine(userNote);
+    return;
+  }
+
+  if (!foodScannerState.compressedImage) return;
+  analyzeFoodImage(foodScannerState.compressedImage, userNote, foodScannerState.captureMode || "plate");
 }
 
 function createEmptyReviewItem() {
@@ -10849,24 +11665,35 @@ function createEmptyReviewItem() {
 }
 
 function inferDefaultMealTypeByHour() {
+  const core = typeof getNutritionCoreApi === "function" ? getNutritionCoreApi() : null;
+  if (core && typeof core.classifyMealTypeByHour === "function") {
+    return core.classifyMealTypeByHour();
+  }
   const hour = new Date().getHours();
-  if (hour >= 5 && hour < 11) return "Desayuno";
-  if (hour >= 11 && hour < 16) return "Almuerzo";
-  if (hour >= 16 && hour < 20) return "Merienda";
-  if (hour >= 20 || hour < 5) return "Cena";
+  if (hour >= 5 && hour <= 10) return "Desayuno";
+  if (hour >= 11 && hour <= 15) return "Almuerzo";
+  if (hour >= 16 && hour <= 19) return "Merienda";
+  if (hour >= 20 && hour <= 23) return "Cena";
   return "Snack";
 }
 
 function openFoodScannerModal(mode = "camera") {
   const modal = document.getElementById("food-scanner-modal");
   if (!modal) return;
+  if (typeof cancelPendingFoodScannerRequests === "function") cancelPendingFoodScannerRequests();
   setScannerError("");
+  stopFoodCamera();
 
   const preNoteInput = document.getElementById("food-pre-note-input");
   if (preNoteInput) preNoteInput.value = "";
+  const textDescInput = document.getElementById("food-text-description-input");
+  if (textDescInput && mode === "text") textDescInput.value = "";
+  const manualBarcodeInput = document.getElementById("food-manual-barcode-input");
+  if (manualBarcodeInput) manualBarcodeInput.value = "";
 
   foodScannerState = {
     mode,
+    captureMode: "plate",
     editingMealId: null,
     compressedImage: "",
     mealName: mode === "manual" ? "" : "Comida escaneada",
@@ -10875,19 +11702,36 @@ function openFoodScannerModal(mode = "camera") {
     briefNote: "",
     userNote: "",
     items: mode === "manual" ? [createEmptyReviewItem()] : [],
+    suggestedAddons: [],
+    portionMultiplier: 1,
+    labelInfo: null,
+    labelScaleMode: "serving",
+    labelServingItems: null,
   };
 
   const titleEl = document.getElementById("food-scanner-modal-title");
   if (titleEl) {
-    titleEl.textContent = mode === "manual" ? "Agregar comida manual" : "Escanear comida";
+    titleEl.textContent =
+      mode === "manual"
+        ? "Agregar comida manual"
+        : mode === "text"
+          ? "Describir comida"
+          : "Escanear comida";
   }
 
   modal.classList.remove("hidden");
+  updateSpeechButtonsVisibility();
 
   if (mode === "manual") {
     setFoodScannerStep("review");
     renderFoodReviewModal();
+  } else if (mode === "text") {
+    setFoodScannerStep("text");
+    if (textDescInput && typeof textDescInput.focus === "function") {
+      setTimeout(() => textDescInput.focus(), 50);
+    }
   } else {
+    setFoodCaptureMode("plate");
     setFoodScannerStep("capture");
     startFoodCamera(foodCameraFacingMode);
   }
@@ -10900,11 +11744,13 @@ function editNutritionMeal(mealId) {
 
   const modal = document.getElementById("food-scanner-modal");
   if (!modal) return;
+  if (typeof cancelPendingFoodScannerRequests === "function") cancelPendingFoodScannerRequests();
   stopFoodCamera();
   setScannerError("");
 
   foodScannerState = {
     mode: "edit",
+    captureMode: "plate",
     editingMealId: meal.id,
     compressedImage: "",
     mealName: meal.mealName || "",
@@ -10915,6 +11761,11 @@ function editNutritionMeal(mealId) {
     items: Array.isArray(meal.items) && meal.items.length
       ? meal.items.map((item) => ({ ...item }))
       : [createEmptyReviewItem()],
+    suggestedAddons: [],
+    portionMultiplier: 1,
+    labelInfo: null,
+    labelScaleMode: "serving",
+    labelServingItems: null,
   };
 
   const titleEl = document.getElementById("food-scanner-modal-title");
@@ -10926,6 +11777,9 @@ function editNutritionMeal(mealId) {
 }
 
 function closeFoodScannerModal() {
+  if (typeof cancelPendingFoodScannerRequests === "function") cancelPendingFoodScannerRequests();
+  clearFoodLoadingStages();
+  stopFoodSpeechInput();
   stopFoodCamera();
   const modal = document.getElementById("food-scanner-modal");
   if (modal) modal.classList.add("hidden");
@@ -10933,16 +11787,300 @@ function closeFoodScannerModal() {
 }
 
 function updateFoodReviewTotalsUI() {
-  const totals = getNutritionCoreApi().calculateMealTotals(foodScannerState.items);
+  const core = getNutritionCoreApi();
+  const activeItems = typeof core.mergeActiveAddons === "function"
+    ? core.mergeActiveAddons(foodScannerState.items, foodScannerState.suggestedAddons)
+    : foodScannerState.items;
+  const totals = core.calculateMealTotals(activeItems);
   const calEl = document.getElementById("food-total-calories");
   const proEl = document.getElementById("food-total-protein");
   const carbEl = document.getElementById("food-total-carbs");
   const fatEl = document.getElementById("food-total-fat");
+  const densityEl = document.getElementById("food-review-density-badge");
 
-  if (calEl) calEl.textContent = `${Math.round(Number(totals.calories) || 0)} kcal`;
-  if (proEl) proEl.textContent = `${Number(totals.protein) || 0} g`;
+  const kcal = Math.round(Number(totals.calories) || 0);
+  const prot = Number(totals.protein) || 0;
+  if (calEl) calEl.textContent = `${kcal} kcal`;
+  if (proEl) proEl.textContent = `${prot} g`;
   if (carbEl) carbEl.textContent = `${Number(totals.carbs) || 0} g`;
   if (fatEl) fatEl.textContent = `${Number(totals.fat) || 0} g`;
+
+  if (densityEl) {
+    if (kcal > 0) {
+      const protPer100 = Math.round(((prot / kcal) * 100) * 10) / 10;
+      const protPct = Math.min(100, Math.round(((prot * 4) / kcal) * 100));
+      densityEl.textContent = `${protPer100} g prot / 100 kcal · ${protPct}% prot`;
+    } else {
+      densityEl.textContent = "0 g prot / 100 kcal · 0% prot";
+    }
+  }
+}
+
+function setReviewMealType(mealType) {
+  const nextType = mealType || "Almuerzo";
+  foodScannerState.mealType = nextType;
+  const mealTypeSelect = document.getElementById("food-review-meal-type");
+  if (mealTypeSelect) mealTypeSelect.value = nextType;
+
+  const chipsWrap = document.getElementById("food-review-meal-type-chips");
+  if (chipsWrap && typeof chipsWrap.querySelectorAll === "function") {
+    chipsWrap.querySelectorAll("button[data-meal-type]").forEach((btn) => {
+      const active = btn.getAttribute("data-meal-type") === nextType;
+      btn.className = active
+        ? "px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 text-xs font-semibold text-emerald-400"
+        : "px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)] hover:text-[var(--text-main)]";
+    });
+  }
+}
+
+function updatePortionMultiplierUI() {
+  const pillsWrap = document.getElementById("food-portion-multiplier-pills");
+  if (!pillsWrap || typeof pillsWrap.querySelectorAll !== "function") return;
+  const current = Number(foodScannerState.portionMultiplier) || 1;
+  pillsWrap.querySelectorAll("button[data-multiplier]").forEach((btn) => {
+    const factor = Number(btn.getAttribute("data-multiplier"));
+    const active = Math.abs(factor - current) < 0.01;
+    btn.className = active
+      ? "px-3 py-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/15 text-xs font-mono font-semibold text-emerald-400"
+      : "px-3 py-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-mono font-semibold text-[var(--text-dim)] hover:text-[var(--text-main)]";
+  });
+}
+
+function applyScannerPortionMultiplier(factor) {
+  const core = getNutritionCoreApi();
+  const safeFactor = Number(factor) || 1;
+  if (typeof core.applyPortionMultiplier === "function") {
+    foodScannerState.items = core.applyPortionMultiplier(foodScannerState.items, safeFactor);
+  }
+  foodScannerState.portionMultiplier = safeFactor;
+  if (typeof updatePortionMultiplierUI === "function") updatePortionMultiplierUI();
+  if (typeof renderFoodReviewItemsList === "function") renderFoodReviewItemsList();
+  updateFoodReviewTotalsUI();
+}
+
+function renderSuggestedAddonsList() {
+  const section = document.getElementById("food-suggested-addons-section");
+  const listEl = document.getElementById("food-suggested-addons-list");
+  const addons = Array.isArray(foodScannerState.suggestedAddons) ? foodScannerState.suggestedAddons : [];
+  if (section) {
+    section.classList.toggle("hidden", addons.length === 0);
+  }
+  if (!listEl) return;
+
+  listEl.innerHTML = addons
+    .map((addon) => {
+      const enabled = Boolean(addon.enabled);
+      const safeId = escapeHTML(String(addon.id || ""));
+      const safeName = escapeHTML(String(addon.name || "Extra"));
+      const kcal = Math.round(Number(addon.calories) || 0);
+      return `
+        <button type="button" data-addon-id="${safeId}" onclick="toggleScannerAddon(this.getAttribute('data-addon-id'))"
+          aria-pressed="${enabled ? "true" : "false"}"
+          class="px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+            enabled
+              ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-400"
+              : "border-[var(--border-strong)] bg-[var(--bg-panel)] text-[var(--text-main)] hover:border-[var(--border-hover)]"
+          }">
+          ${enabled ? "Agregado: " : "+ "}${safeName} · +${kcal} kcal
+        </button>
+      `;
+    })
+    .join("");
+}
+
+function toggleScannerAddon(addonId) {
+  const core = getNutritionCoreApi();
+  if (typeof core.toggleSuggestedAddon === "function") {
+    foodScannerState.suggestedAddons = core.toggleSuggestedAddon(foodScannerState.suggestedAddons, addonId);
+  }
+  if (typeof renderSuggestedAddonsList === "function") renderSuggestedAddonsList();
+  updateFoodReviewTotalsUI();
+}
+
+function renderFoodReviewItemsList() {
+  const listEl = document.getElementById("food-review-items-list");
+  if (!listEl) return;
+  listEl.innerHTML = foodScannerState.items
+    .map((item, idx) => `
+      <div data-item-index="${idx}" class="p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2.5">
+        <div class="flex items-center gap-2">
+          <input type="text" value="${escapeHTML(String(item.name || ""))}" placeholder="Nombre del alimento"
+            oninput="updateReviewItemName(${idx}, this.value)"
+            class="flex-1 px-2.5 py-1.5 text-sm" />
+          <div class="flex items-center gap-1">
+            <input type="number" min="0" step="1" value="${Number(item.estimatedGrams) || 0}"
+              oninput="updateReviewItemGrams(${idx}, this.value)"
+              aria-label="Gramos"
+              class="w-20 px-2 py-1.5 text-sm text-right tabular-nums" />
+            <span class="text-xs font-mono text-[var(--text-dim)]">g</span>
+          </div>
+          <button type="button" onclick="removeReviewItem(${idx})" aria-label="Quitar ítem"
+            class="p-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-red-500/40 text-red-400">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+        <div class="grid grid-cols-4 gap-2 text-xs">
+          <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
+            <span>kcal</span>
+            <input type="number" min="0" step="1" data-macro-field="calories" value="${Math.round(Number(item.calories) || 0)}"
+              oninput="updateReviewItemMacro(${idx}, 'calories', this.value)"
+              class="px-2 py-1 text-xs tabular-nums" />
+          </label>
+          <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
+            <span>Prot (g)</span>
+            <input type="number" min="0" step="0.1" data-macro-field="protein" value="${Number(item.protein) || 0}"
+              oninput="updateReviewItemMacro(${idx}, 'protein', this.value)"
+              class="px-2 py-1 text-xs tabular-nums" />
+          </label>
+          <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
+            <span>Carb (g)</span>
+            <input type="number" min="0" step="0.1" data-macro-field="carbs" value="${Number(item.carbs) || 0}"
+              oninput="updateReviewItemMacro(${idx}, 'carbs', this.value)"
+              class="px-2 py-1 text-xs tabular-nums" />
+          </label>
+          <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
+            <span>Grasa (g)</span>
+            <input type="number" min="0" step="0.1" data-macro-field="fat" value="${Number(item.fat) || 0}"
+              oninput="updateReviewItemMacro(${idx}, 'fat', this.value)"
+              class="px-2 py-1 text-xs tabular-nums" />
+          </label>
+        </div>
+      </div>
+    `)
+    .join("");
+  safeCreateIcons();
+}
+
+function updateLabelInfoBarUI() {
+  const bar = document.getElementById("food-label-info-bar");
+  const textEl = document.getElementById("food-label-info-text");
+  const btnServing = document.getElementById("btn-label-scale-serving");
+  const btn100g = document.getElementById("btn-label-scale-100g");
+  const info = foodScannerState.labelInfo;
+  const hasLabelInfo = Boolean(info && (info.per100g || info.servingGrams > 0));
+
+  if (bar) {
+    bar.classList.toggle("hidden", !hasLabelInfo);
+  }
+  if (!hasLabelInfo) return;
+
+  const servingDesc = info.servingLabel
+    ? info.servingLabel
+    : info.servingGrams > 0
+      ? `${info.servingGrams} g`
+      : "100 g";
+  if (textEl) {
+    textEl.textContent = `Porción etiqueta: ${servingDesc}`;
+  }
+
+  const isPer100g = foodScannerState.labelScaleMode === "per100g";
+  const activeClass =
+    "px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 text-xs font-semibold text-emerald-400";
+  const inactiveClass =
+    "px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-semibold text-[var(--text-dim)] hover:text-[var(--text-main)]";
+
+  if (btnServing) {
+    btnServing.className = !isPer100g ? activeClass : inactiveClass;
+  }
+  if (btn100g) {
+    btn100g.className = isPer100g ? activeClass : inactiveClass;
+  }
+}
+
+function applyLabelScaleMode(mode) {
+  const targetMode = mode === "per100g" ? "per100g" : "serving";
+  const info = foodScannerState.labelInfo;
+  if (!info || (!info.per100g && !(info.servingGrams > 0))) return;
+
+  const core = getNutritionCoreApi();
+  const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
+
+  if (targetMode === "per100g") {
+    if (foodScannerState.labelScaleMode !== "per100g" && Array.isArray(foodScannerState.items)) {
+      foodScannerState.labelServingItems = foodScannerState.items.map((item) => ({ ...item }));
+    }
+    const items = Array.isArray(foodScannerState.items) ? foodScannerState.items : [];
+    if (info.per100g && items.length === 1) {
+      const base = items[0];
+      const p100 = info.per100g;
+      const calories = Math.round(Number(p100.calories) || 0);
+      const protein = round1(p100.protein);
+      const carbs = round1(p100.carbs);
+      const fat = round1(p100.fat);
+      const fiber = round1(p100.fiber);
+      foodScannerState.items = [
+        {
+          ...base,
+          estimatedGrams: 100,
+          baseGrams: 100,
+          calories,
+          baseCalories: calories,
+          protein,
+          baseProtein: protein,
+          carbs,
+          baseCarbs: carbs,
+          fat,
+          baseFat: fat,
+          fiber,
+          baseFiber: fiber,
+        },
+      ];
+    } else if (info.servingGrams > 0) {
+      const scaleFactor = 100 / info.servingGrams;
+      const sourceItems = Array.isArray(foodScannerState.labelServingItems)
+        ? foodScannerState.labelServingItems
+        : items;
+      foodScannerState.items = sourceItems.map((item) => {
+        const baseGrams = Math.max(0, Number(item.baseGrams ?? item.estimatedGrams) || 0);
+        const targetGrams = round1(baseGrams * scaleFactor);
+        const scaled = typeof core.recalculateItemByGrams === "function"
+          ? core.recalculateItemByGrams(item, targetGrams)
+          : { ...item, estimatedGrams: targetGrams };
+        const synced = {
+          ...scaled,
+          baseGrams: scaled.estimatedGrams,
+          baseCalories: Math.round(Number(scaled.calories) || 0),
+          baseProtein: round1(scaled.protein),
+          baseCarbs: round1(scaled.carbs),
+          baseFat: round1(scaled.fat),
+        };
+        if (scaled.fiber !== undefined) {
+          synced.baseFiber = round1(scaled.fiber);
+        }
+        return synced;
+      });
+    }
+    foodScannerState.labelScaleMode = "per100g";
+  } else {
+    if (Array.isArray(foodScannerState.labelServingItems)) {
+      foodScannerState.items = foodScannerState.labelServingItems.map((item) => ({ ...item }));
+    } else if (info.servingGrams > 0) {
+      const ratio = info.servingGrams / 100;
+      foodScannerState.items = (foodScannerState.items || []).map((item) => {
+        const baseGrams = Math.max(0, Number(item.baseGrams ?? item.estimatedGrams) || 0);
+        const targetGrams = round1(baseGrams * ratio);
+        const scaled = typeof core.recalculateItemByGrams === "function"
+          ? core.recalculateItemByGrams(item, targetGrams)
+          : { ...item, estimatedGrams: targetGrams };
+        return {
+          ...scaled,
+          baseGrams: scaled.estimatedGrams,
+          baseCalories: Math.round(Number(scaled.calories) || 0),
+          baseProtein: round1(scaled.protein),
+          baseCarbs: round1(scaled.carbs),
+          baseFat: round1(scaled.fat),
+          ...(scaled.fiber !== undefined ? { baseFiber: round1(scaled.fiber) } : {}),
+        };
+      });
+    }
+    foodScannerState.labelScaleMode = "serving";
+  }
+
+  foodScannerState.portionMultiplier = 1;
+  if (typeof updateLabelInfoBarUI === "function") updateLabelInfoBarUI();
+  if (typeof updatePortionMultiplierUI === "function") updatePortionMultiplierUI();
+  if (typeof renderFoodReviewItemsList === "function") renderFoodReviewItemsList();
+  updateFoodReviewTotalsUI();
 }
 
 function renderFoodReviewModal() {
@@ -10959,14 +12097,14 @@ function renderFoodReviewModal() {
 
   const reanalyzeBox = document.getElementById("food-reanalyze-box");
   if (reanalyzeBox) {
-    reanalyzeBox.classList.toggle("hidden", !foodScannerState.compressedImage);
+    const canRefine = (Array.isArray(foodScannerState.items) && foodScannerState.items.length > 0) || Boolean(foodScannerState.compressedImage);
+    reanalyzeBox.classList.toggle("hidden", !canRefine);
   }
 
   const mealNameInput = document.getElementById("food-review-meal-name");
   if (mealNameInput) mealNameInput.value = foodScannerState.mealName || "";
 
-  const mealTypeSelect = document.getElementById("food-review-meal-type");
-  if (mealTypeSelect) mealTypeSelect.value = foodScannerState.mealType || "Almuerzo";
+  setReviewMealType(foodScannerState.mealType || "Almuerzo");
 
   const confEl = document.getElementById("food-review-confidence");
   if (confEl) {
@@ -10981,58 +12119,11 @@ function renderFoodReviewModal() {
   const userNoteInput = document.getElementById("food-review-user-note");
   if (userNoteInput) userNoteInput.value = foodScannerState.userNote || "";
 
-  const listEl = document.getElementById("food-review-items-list");
-  if (listEl) {
-    listEl.innerHTML = foodScannerState.items
-      .map((item, idx) => `
-        <div data-item-index="${idx}" class="p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2.5">
-          <div class="flex items-center gap-2">
-            <input type="text" value="${escapeHTML(String(item.name || ""))}" placeholder="Nombre del alimento"
-              oninput="updateReviewItemName(${idx}, this.value)"
-              class="flex-1 px-2.5 py-1.5 text-sm" />
-            <div class="flex items-center gap-1">
-              <input type="number" min="0" step="1" value="${Number(item.estimatedGrams) || 0}"
-                oninput="updateReviewItemGrams(${idx}, this.value)"
-                aria-label="Gramos"
-                class="w-20 px-2 py-1.5 text-sm text-right tabular-nums" />
-              <span class="text-xs font-mono text-[var(--text-dim)]">g</span>
-            </div>
-            <button type="button" onclick="removeReviewItem(${idx})" aria-label="Quitar ítem"
-              class="p-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-red-500/40 text-red-400">
-              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-            </button>
-          </div>
-          <div class="grid grid-cols-4 gap-2 text-xs">
-            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
-              <span>kcal</span>
-              <input type="number" min="0" step="1" data-macro-field="calories" value="${Math.round(Number(item.calories) || 0)}"
-                oninput="updateReviewItemMacro(${idx}, 'calories', this.value)"
-                class="px-2 py-1 text-xs tabular-nums" />
-            </label>
-            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
-              <span>Prot (g)</span>
-              <input type="number" min="0" step="0.1" data-macro-field="protein" value="${Number(item.protein) || 0}"
-                oninput="updateReviewItemMacro(${idx}, 'protein', this.value)"
-                class="px-2 py-1 text-xs tabular-nums" />
-            </label>
-            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
-              <span>Carb (g)</span>
-              <input type="number" min="0" step="0.1" data-macro-field="carbs" value="${Number(item.carbs) || 0}"
-                oninput="updateReviewItemMacro(${idx}, 'carbs', this.value)"
-                class="px-2 py-1 text-xs tabular-nums" />
-            </label>
-            <label class="flex flex-col gap-0.5 text-[var(--text-dim)]">
-              <span>Grasa (g)</span>
-              <input type="number" min="0" step="0.1" data-macro-field="fat" value="${Number(item.fat) || 0}"
-                oninput="updateReviewItemMacro(${idx}, 'fat', this.value)"
-                class="px-2 py-1 text-xs tabular-nums" />
-            </label>
-          </div>
-        </div>
-      `)
-      .join("");
-  }
-
+  updateSpeechButtonsVisibility();
+  if (typeof updateLabelInfoBarUI === "function") updateLabelInfoBarUI();
+  updatePortionMultiplierUI();
+  renderSuggestedAddonsList();
+  renderFoodReviewItemsList();
   updateFoodReviewTotalsUI();
   safeCreateIcons();
 }
@@ -11064,13 +12155,16 @@ function updateReviewItemMacro(index, field, rawValue) {
   if (!item) return;
   const value = Math.max(0, Number(rawValue) || 0);
   item[field] = value;
-  item.baseGrams = Math.max(0, Number(item.estimatedGrams) || 0);
-  ["calories", "protein", "carbs", "fat"].forEach((k) => {
+  const mult = Number(foodScannerState.portionMultiplier) > 0 ? Number(foodScannerState.portionMultiplier) : 1;
+  const round1 = (n) => Math.round(n * 10) / 10;
+  item.baseGrams = round1(Math.max(0, Number(item.estimatedGrams) || 0) / mult);
+  item.baseCalories = Math.round((Number(item.calories) || 0) / mult);
+  ["protein", "carbs", "fat"].forEach((k) => {
     const bk = `base${k[0].toUpperCase()}${k.slice(1)}`;
-    item[bk] = Number(item[k]) || 0;
+    item[bk] = round1((Number(item[k]) || 0) / mult);
   });
   if (item.fiber !== undefined) {
-    item.baseFiber = Number(item.fiber) || 0;
+    item.baseFiber = round1((Number(item.fiber) || 0) / mult);
   }
   updateFoodReviewTotalsUI();
 }
@@ -11091,18 +12185,40 @@ function saveReviewedMeal() {
   const mealType = document.getElementById("food-review-meal-type")?.value || "Almuerzo";
   const userNote = (document.getElementById("food-review-user-note")?.value || foodScannerState.userNote || "").trim();
 
-  const cleanedItems = foodScannerState.items
+  const mergedItems = typeof core.mergeActiveAddons === "function"
+    ? core.mergeActiveAddons(foodScannerState.items, foodScannerState.suggestedAddons)
+    : foodScannerState.items;
+
+  const cleanedItems = mergedItems
     .filter((item) => (item.name && item.name.trim()) || Number(item.calories) > 0)
-    .map((item, idx) => ({
-      ...item,
-      id: item.id || `item-${idx + 1}`,
-      name: (item.name || `Alimento ${idx + 1}`).trim(),
-      estimatedGrams: Math.max(0, Number(item.estimatedGrams) || 0),
-      calories: Math.round(Number(item.calories) || 0),
-      protein: Number(item.protein) || 0,
-      carbs: Number(item.carbs) || 0,
-      fat: Number(item.fat) || 0,
-    }));
+    .map((item, idx) => {
+      const estimatedGrams = Math.max(0, Number(item.estimatedGrams) || 0);
+      const calories = Math.round(Number(item.calories) || 0);
+      const protein = Math.max(0, Number(item.protein) || 0);
+      const carbs = Math.max(0, Number(item.carbs) || 0);
+      const fat = Math.max(0, Number(item.fat) || 0);
+      const normalized = {
+        ...item,
+        id: item.id || `item-${idx + 1}`,
+        name: (item.name || `Alimento ${idx + 1}`).trim(),
+        estimatedGrams,
+        baseGrams: estimatedGrams,
+        calories,
+        baseCalories: calories,
+        protein,
+        baseProtein: protein,
+        carbs,
+        baseCarbs: carbs,
+        fat,
+        baseFat: fat,
+      };
+      if (item.fiber !== undefined) {
+        const fiber = Math.max(0, Number(item.fiber) || 0);
+        normalized.fiber = fiber;
+        normalized.baseFiber = fiber;
+      }
+      return normalized;
+    });
 
   if (cleanedItems.length === 0) {
     setScannerError("Agregá al menos un alimento con nombre o calorías antes de guardar.");
@@ -11157,10 +12273,22 @@ window.startFoodCamera = startFoodCamera;
 window.stopFoodCamera = stopFoodCamera;
 window.switchFoodCamera = switchFoodCamera;
 window.toggleFoodCameraFlash = toggleFoodCameraFlash;
+window.setFoodCameraZoom = setFoodCameraZoom;
+window.setFoodCaptureMode = setFoodCaptureMode;
+window.submitManualBarcode = submitManualBarcode;
+window.retryBarcodeScan = retryBarcodeScan;
+window.switchToLabelFromBarcodeError = switchToLabelFromBarcodeError;
+window.submitFoodTextDescription = submitFoodTextDescription;
+window.toggleFoodSpeechInput = toggleFoodSpeechInput;
 window.triggerFoodGalleryPicker = triggerFoodGalleryPicker;
 window.handleFoodGallerySelect = handleFoodGallerySelect;
 window.captureFoodFrame = captureFoodFrame;
 window.reanalyzeCurrentFood = reanalyzeCurrentFood;
+window.setReviewMealType = setReviewMealType;
+window.applyLabelScaleMode = applyLabelScaleMode;
+window.applyScannerPortionMultiplier = applyScannerPortionMultiplier;
+window.toggleScannerAddon = toggleScannerAddon;
+window.getBarcodeFoodEndpoint = getBarcodeFoodEndpoint;
 window.updateReviewItemName = updateReviewItemName;
 window.updateReviewItemGrams = updateReviewItemGrams;
 window.updateReviewItemMacro = updateReviewItemMacro;

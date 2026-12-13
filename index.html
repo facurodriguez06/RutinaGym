@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=11">
+    <link rel="stylesheet" href="styles.css?v=13">
 
     <style>
         /* Hide Number Input Spinners */
@@ -969,12 +969,17 @@
 
                     <div class="flex items-center gap-2.5 flex-wrap">
                         <button type="button" onclick="openFoodScannerModal('camera')"
-                            class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold flex items-center gap-2">
+                            class="px-4 py-2.5 min-h-[42px] rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold flex items-center gap-2">
                             <i data-lucide="camera" class="w-4 h-4"></i>
                             <span>Escanear comida</span>
                         </button>
+                        <button type="button" onclick="openFoodScannerModal('text')"
+                            class="px-4 py-2.5 min-h-[42px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
+                            <i data-lucide="message-square-text" class="w-4 h-4 text-[var(--accent-vigor)]"></i>
+                            <span>Describir comida</span>
+                        </button>
                         <button type="button" onclick="openFoodScannerModal('manual')"
-                            class="px-4 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
+                            class="px-4 py-2.5 min-h-[42px] rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-[var(--text-main)] text-sm font-semibold flex items-center gap-2">
                             <i data-lucide="plus" class="w-4 h-4"></i>
                             <span>Agregar manual</span>
                         </button>
@@ -2139,17 +2144,27 @@
                 <!-- Step 1: Full-Screen Native Camera Capture -->
                 <div id="food-scanner-capture-step" class="flex-1 min-h-0 flex flex-col bg-black relative">
                     <!-- Floating Top Controls Over Video -->
-                    <div class="absolute top-0 left-0 right-0 z-20 px-4 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-3 flex items-center justify-between pointer-events-none">
+                    <div class="absolute top-0 left-0 right-0 z-20 px-4 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-3 flex items-center justify-between gap-2 pointer-events-none">
                         <button type="button" onclick="closeFoodScannerModal()" aria-label="Cerrar cámara"
-                            class="pointer-events-auto w-10 h-10 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-black/85">
+                            class="pointer-events-auto w-10 h-10 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-black/85 shrink-0">
                             <i data-lucide="x" class="w-5 h-5"></i>
                         </button>
 
-                        <span class="px-3 py-1 rounded-full bg-black/65 border border-white/15 text-[11px] font-mono uppercase tracking-wider text-white">
+                        <span id="food-capture-badge" class="px-3 py-1 rounded-full bg-black/65 border border-white/15 text-[11px] font-mono uppercase tracking-wider text-white truncate">
                             Encuadrá tu plato
                         </span>
 
-                        <div class="flex items-center gap-2 pointer-events-auto">
+                        <div class="flex items-center gap-1.5 pointer-events-auto shrink-0">
+                            <div id="food-zoom-controls" class="hidden flex items-center gap-1 p-0.5 rounded-full bg-black/65 border border-white/15">
+                                <button type="button" id="btn-zoom-food-1x" onclick="setFoodCameraZoom(1)" aria-label="Zoom 1x"
+                                    class="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold bg-white text-black transition-colors">
+                                    1x
+                                </button>
+                                <button type="button" id="btn-zoom-food-2x" onclick="setFoodCameraZoom(2)" aria-label="Zoom 2x"
+                                    class="px-2.5 py-1 rounded-full text-[11px] font-mono font-bold text-white/80 hover:text-white transition-colors">
+                                    2x
+                                </button>
+                            </div>
                             <button type="button" id="btn-toggle-food-flash" onclick="toggleFoodCameraFlash()" aria-label="Activar o desactivar flash" aria-pressed="false"
                                 class="hidden w-10 h-10 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-black/85">
                                 <i data-lucide="zap-off" class="w-4 h-4"></i>
@@ -2165,16 +2180,30 @@
                     <div class="relative flex-1 min-h-0 bg-black overflow-hidden">
                         <video id="food-camera-video" class="absolute inset-0 w-full h-full object-cover" playsinline muted autoplay></video>
 
-                        <!-- Centered Precision Framing Brackets -->
-                        <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none p-8 gap-3">
-                            <div class="relative w-[74%] max-w-[320px] aspect-square">
+                        <!-- Centered Precision Framing Brackets (Plate & Label) -->
+                        <div id="food-framing-guide" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none p-8 gap-3">
+                            <div id="food-framing-reticle" class="relative w-[74%] max-w-[320px] aspect-square transition-all duration-200">
                                 <div class="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-[var(--accent-vigor)] rounded-tl-md"></div>
                                 <div class="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-[var(--accent-vigor)] rounded-tr-md"></div>
                                 <div class="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-[var(--accent-vigor)] rounded-bl-md"></div>
                                 <div class="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-[var(--accent-vigor)] rounded-br-md"></div>
                             </div>
-                            <span class="px-2.5 py-0.5 rounded-full bg-black/55 text-[11px] font-medium text-white/85">
+                            <span id="food-framing-hint" class="px-3 py-1 rounded-full bg-black/65 text-[11px] font-medium text-white/90 text-center">
                                 Encuadrá el plato con buena luz
+                            </span>
+                        </div>
+
+                        <!-- Horizontal Barcode Scanner Guide -->
+                        <div id="food-barcode-guide" class="hidden absolute inset-0 flex flex-col items-center justify-center pointer-events-none p-6 gap-3">
+                            <div class="relative w-[86%] max-w-[340px] h-32">
+                                <div class="absolute top-0 left-0 w-7 h-7 border-t-2 border-l-2 border-emerald-400 rounded-tl-md"></div>
+                                <div class="absolute top-0 right-0 w-7 h-7 border-t-2 border-r-2 border-emerald-400 rounded-tr-md"></div>
+                                <div class="absolute bottom-0 left-0 w-7 h-7 border-b-2 border-l-2 border-emerald-400 rounded-bl-md"></div>
+                                <div class="absolute bottom-0 right-0 w-7 h-7 border-b-2 border-r-2 border-emerald-400 rounded-br-md"></div>
+                                <div class="scanner-laser-line absolute left-3 right-3 top-1/2 -translate-y-1/2 h-0.5 bg-emerald-400"></div>
+                            </div>
+                            <span class="px-3 py-1 rounded-full bg-black/70 text-[11px] font-medium text-white/90 text-center">
+                                Alineá el código de barras dentro del recuadro
                             </span>
                         </div>
 
@@ -2196,28 +2225,86 @@
                     </div>
 
                     <!-- Bottom Shutter Control Deck -->
-                    <div class="shrink-0 bg-zinc-950 border-t border-zinc-800 px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3">
-                        <input type="text" id="food-pre-note-input"
-                            placeholder="Nota opcional (ej: 200g pollo a la plancha, sin aceite)"
-                            class="w-full px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500" />
+                    <div class="shrink-0 bg-zinc-950 border-t border-zinc-800 px-4 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-2.5">
+                        <!-- Manual Barcode Entry + Product Not Found Fallback (only in barcode mode) -->
+                        <div id="food-barcode-manual-bar" class="hidden space-y-2">
+                            <div class="flex items-center gap-2">
+                                <input type="text" inputmode="numeric" id="food-manual-barcode-input"
+                                    placeholder="Ingresá código EAN/UPC (8-14 dígitos)"
+                                    onkeydown="if(event.key==='Enter'){event.preventDefault();submitManualBarcode();}"
+                                    class="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500 font-mono tabular-nums" />
+                                <button type="button" onclick="submitManualBarcode()"
+                                    class="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold shrink-0">
+                                    Buscar
+                                </button>
+                            </div>
+                            <div id="food-barcode-not-found"
+                                class="hidden p-2.5 rounded-lg border border-amber-500/40 bg-amber-950/40 flex flex-wrap items-center justify-between gap-2">
+                                <span id="food-barcode-not-found-text" class="text-xs text-amber-200">
+                                    Producto no encontrado. Escaneá la etiqueta nutricional.
+                                </span>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button" onclick="retryBarcodeScan()"
+                                        class="px-2.5 py-1.5 rounded-md border border-white/15 bg-black/40 text-xs font-semibold text-white hover:bg-black/60">
+                                        Reintentar
+                                    </button>
+                                    <button type="button" id="btn-switch-to-label-fallback" onclick="switchToLabelFromBarcodeError()"
+                                        class="px-2.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-600 text-xs font-semibold text-white">
+                                        Escanear etiqueta
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
 
-                        <div class="grid grid-cols-3 items-center gap-3">
-                            <button type="button" onclick="triggerFoodGalleryPicker()"
-                                class="justify-self-start flex items-center gap-2 px-3 py-2.5 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
-                                <i data-lucide="image" class="w-4 h-4"></i>
-                                <span>Galería</span>
+                        <div class="flex items-center gap-2">
+                            <input type="text" id="food-pre-note-input"
+                                placeholder="Nota opcional (ej: 200g pollo a la plancha, sin aceite)"
+                                class="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500" />
+                            <button type="button" id="btn-switch-food-text" onclick="openFoodScannerModal('text')"
+                                class="shrink-0 flex items-center gap-1.5 px-2.5 py-2 rounded-lg border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
+                                <i data-lucide="message-square-text" class="w-3.5 h-3.5"></i>
+                                <span>Describir</span>
                             </button>
+                        </div>
+
+                        <!-- Thumb-Reachable Mode Selector -->
+                        <div id="food-capture-mode-selector" role="tablist" aria-label="Modo de escáner"
+                            class="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-zinc-900 border border-zinc-800">
+                            <button type="button" data-capture-mode="plate" onclick="setFoodCaptureMode('plate')"
+                                class="py-2 px-2 rounded-lg text-xs font-semibold transition-colors bg-emerald-500 text-white">
+                                Plato
+                            </button>
+                            <button type="button" data-capture-mode="barcode" onclick="setFoodCaptureMode('barcode')"
+                                class="py-2 px-2 rounded-lg text-xs font-semibold transition-colors text-zinc-300 hover:text-white">
+                                Código de barras
+                            </button>
+                            <button type="button" data-capture-mode="label" onclick="setFoodCaptureMode('label')"
+                                class="py-2 px-2 rounded-lg text-xs font-semibold transition-colors text-zinc-300 hover:text-white">
+                                Etiqueta
+                            </button>
+                        </div>
+
+                        <div id="food-capture-shutter-row" class="grid grid-cols-3 items-center gap-2">
+                            <div class="justify-self-start flex items-center">
+                                <button type="button" onclick="triggerFoodGalleryPicker()"
+                                    class="flex items-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
+                                    <i data-lucide="image" class="w-4 h-4"></i>
+                                    <span>Galería</span>
+                                </button>
+                            </div>
 
                             <button type="button" id="btn-capture-food" onclick="captureFoodFrame()" aria-label="Capturar foto"
-                                class="justify-self-center w-[72px] h-[72px] rounded-full border-[3px] border-white p-1 flex items-center justify-center bg-transparent active:scale-95 transition-transform">
+                                class="justify-self-center w-[70px] h-[70px] rounded-full border-[3px] border-white p-1 flex items-center justify-center bg-transparent active:scale-95 transition-transform">
                                 <span class="w-full h-full rounded-full bg-white block"></span>
                             </button>
 
-                            <button type="button" onclick="openFoodScannerModal('manual')"
-                                class="justify-self-end flex items-center gap-2 px-3 py-2.5 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
-                                <i data-lucide="pen-line" class="w-4 h-4"></i>
-                                <span>Manual</span>
-                            </button>
+                            <div class="justify-self-end flex items-center">
+                                <button type="button" onclick="openFoodScannerModal('manual')"
+                                    class="flex items-center gap-1.5 px-3 py-2.5 min-h-[42px] rounded-xl border border-zinc-800 bg-zinc-900 hover:border-zinc-700 text-zinc-100 text-xs font-semibold">
+                                    <i data-lucide="pen-line" class="w-4 h-4"></i>
+                                    <span>Manual</span>
+                                </button>
+                            </div>
                         </div>
 
                         <input type="file" id="food-gallery-input" accept="image/*" class="hidden"
@@ -2225,11 +2312,55 @@
                     </div>
                 </div>
 
+                <!-- Step 1B: Text & Voice Description Mode -->
+                <div id="food-scanner-text-step" class="hidden space-y-4">
+                    <div class="p-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="food-text-description-input" class="text-xs font-mono uppercase tracking-wider text-[var(--text-dim)]">
+                                Contanos qué comiste
+                            </label>
+                            <button type="button" id="btn-voice-food-text"
+                                onclick="toggleFoodSpeechInput('food-text-description-input', 'btn-voice-food-text')"
+                                aria-label="Dictar comida por voz" aria-pressed="false"
+                                class="hidden px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
+                                <i data-lucide="mic" class="w-3.5 h-3.5 text-[var(--accent-vigor)]"></i>
+                                <span>Dictar</span>
+                            </button>
+                        </div>
+                        <textarea id="food-text-description-input" rows="4"
+                            placeholder="Ej: 2 huevos revueltos, 2 tostadas de pan integral con queso untable y 1 café con leche"
+                            class="w-full px-3 py-2.5 text-sm rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-[var(--text-main)] placeholder:text-[var(--text-dim)] resize-none"></textarea>
+                        <p class="text-xs text-[var(--text-dim)]">
+                            Incluí cantidades aproximadas, cocción o acompañamientos para mayor precisión.
+                        </p>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2.5">
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="openFoodScannerModal('camera')"
+                                class="px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
+                                <i data-lucide="camera" class="w-3.5 h-3.5"></i>
+                                <span>Usar cámara</span>
+                            </button>
+                            <button type="button" onclick="openFoodScannerModal('manual')"
+                                class="px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
+                                <i data-lucide="pen-line" class="w-3.5 h-3.5"></i>
+                                <span>Manual</span>
+                            </button>
+                        </div>
+                        <button type="button" id="btn-submit-food-text" onclick="submitFoodTextDescription()"
+                            class="px-4 py-2.5 min-h-[42px] rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-sm font-semibold flex items-center gap-2">
+                            <i data-lucide="sparkles" class="w-4 h-4"></i>
+                            <span>Analizar descripción</span>
+                        </button>
+                    </div>
+                </div>
+
                 <!-- Loading State -->
                 <div id="food-scanner-loading" class="hidden py-10 flex flex-col items-center justify-center gap-3 text-center">
                     <i data-lucide="loader-2" class="w-8 h-8 text-[var(--accent-vigor)] animate-spin"></i>
-                    <p class="text-sm font-semibold text-[var(--text-main)]">Analizando plato con IA...</p>
-                    <p class="text-xs text-[var(--text-dim)]">Estimando alimentos, gramos y macronutrientes</p>
+                    <p id="food-loading-title" class="text-sm font-semibold text-[var(--text-main)]">Identificando alimentos...</p>
+                    <p id="food-loading-subtitle" class="text-xs text-[var(--text-dim)]">Estimando alimentos, gramos y macronutrientes</p>
                 </div>
 
                 <!-- Step 2: Review & Edit Meal -->
@@ -2246,7 +2377,7 @@
                                 </label>
                                 <label class="flex flex-col gap-1 text-xs text-[var(--text-dim)]">
                                     <span>Tipo de comida</span>
-                                    <select id="food-review-meal-type" class="px-3 py-2 text-sm">
+                                    <select id="food-review-meal-type" onchange="setReviewMealType(this.value)" class="px-3 py-2 text-sm">
                                         <option value="Desayuno">Desayuno</option>
                                         <option value="Almuerzo">Almuerzo</option>
                                         <option value="Merienda">Merienda</option>
@@ -2256,14 +2387,71 @@
                                 </label>
                             </div>
 
+                            <!-- 1-Tap Meal Type Pills synced with select -->
+                            <div id="food-review-meal-type-chips" class="flex flex-wrap items-center gap-1.5">
+                                <button type="button" data-meal-type="Desayuno" onclick="setReviewMealType('Desayuno')"
+                                    class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)]">Desayuno</button>
+                                <button type="button" data-meal-type="Almuerzo" onclick="setReviewMealType('Almuerzo')"
+                                    class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)]">Almuerzo</button>
+                                <button type="button" data-meal-type="Merienda" onclick="setReviewMealType('Merienda')"
+                                    class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)]">Merienda</button>
+                                <button type="button" data-meal-type="Cena" onclick="setReviewMealType('Cena')"
+                                    class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)]">Cena</button>
+                                <button type="button" data-meal-type="Snack" onclick="setReviewMealType('Snack')"
+                                    class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)]">Snack</button>
+                            </div>
+
                             <div class="flex flex-wrap items-center gap-2 text-xs">
                                 <span id="food-review-confidence"
                                     class="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] font-mono uppercase text-[var(--text-main)]">
                                     Confianza: media
                                 </span>
+                                <span id="food-review-density-badge"
+                                    class="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] font-mono text-[var(--text-main)] tabular-nums">
+                                    0 g prot / 100 kcal · 0% prot
+                                </span>
                                 <span id="food-review-brief-note" class="text-[var(--text-dim)]"></span>
                             </div>
                         </div>
+                    </div>
+
+                    <!-- Label Info Metadata & Scale Toggle -->
+                    <div id="food-label-info-bar" class="hidden p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <i data-lucide="tag" class="w-3.5 h-3.5 text-emerald-400 shrink-0"></i>
+                            <span id="food-label-info-text" class="text-xs font-mono text-[var(--text-main)] truncate">Porción etiqueta</span>
+                        </div>
+                        <div id="food-label-scale-toggle" class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" id="btn-label-scale-serving" data-label-scale="serving" onclick="applyLabelScaleMode('serving')"
+                                class="px-2.5 py-1 rounded-md border border-emerald-500/50 bg-emerald-500/15 text-xs font-semibold text-emerald-400">
+                                Por porción
+                            </button>
+                            <button type="button" id="btn-label-scale-100g" data-label-scale="per100g" onclick="applyLabelScaleMode('per100g')"
+                                class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-semibold text-[var(--text-dim)] hover:text-[var(--text-main)]">
+                                Por 100 g
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Global Portion Multiplier Pills -->
+                    <div class="p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-mono uppercase tracking-wider text-[var(--text-dim)]">Multiplicador de porción</span>
+                        <div id="food-portion-multiplier-pills" class="flex items-center gap-1.5">
+                            <button type="button" data-multiplier="0.5" onclick="applyScannerPortionMultiplier(0.5)"
+                                class="px-3 py-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-mono font-semibold text-[var(--text-dim)]">0.5x</button>
+                            <button type="button" data-multiplier="1" onclick="applyScannerPortionMultiplier(1)"
+                                class="px-3 py-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/15 text-xs font-mono font-semibold text-emerald-400">1x</button>
+                            <button type="button" data-multiplier="1.5" onclick="applyScannerPortionMultiplier(1.5)"
+                                class="px-3 py-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-mono font-semibold text-[var(--text-dim)]">1.5x</button>
+                            <button type="button" data-multiplier="2" onclick="applyScannerPortionMultiplier(2)"
+                                class="px-3 py-1.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-mono font-semibold text-[var(--text-dim)]">2x</button>
+                        </div>
+                    </div>
+
+                    <!-- 1-Tap Suggested Addons -->
+                    <div id="food-suggested-addons-section" class="hidden p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
+                        <span class="block text-xs font-mono uppercase tracking-wider text-[var(--text-dim)]">¿Agregaste algo más?</span>
+                        <div id="food-suggested-addons-list" class="flex flex-wrap gap-2"></div>
                     </div>
 
                     <!-- Detected / Manual Items List -->
@@ -2279,19 +2467,28 @@
                         <div id="food-review-items-list" class="space-y-2"></div>
                     </div>
 
-                    <!-- Re-analyze with User Note -->
+                    <!-- Corregir con IA Box -->
                     <div id="food-reanalyze-box" class="p-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
-                        <label for="food-review-user-note" class="block text-xs text-[var(--text-dim)]">
-                            Corregir o aclarar porción para re-analizar
-                        </label>
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="food-review-user-note" class="block text-xs text-[var(--text-dim)]">
+                                Corregir con IA o aclarar porciones
+                            </label>
+                            <button type="button" id="btn-voice-food-refine"
+                                onclick="toggleFoodSpeechInput('food-review-user-note', 'btn-voice-food-refine')"
+                                aria-label="Dictar corrección por voz" aria-pressed="false"
+                                class="hidden px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
+                                <i data-lucide="mic" class="w-3.5 h-3.5 text-[var(--accent-vigor)]"></i>
+                                <span>Dictar</span>
+                            </button>
+                        </div>
                         <div class="flex flex-col sm:flex-row gap-2">
                             <input type="text" id="food-review-user-note"
-                                placeholder="Ej: es yogur griego sin azúcar, 200g"
+                                placeholder="Ej: es yogur griego sin azúcar, o agregá 1 cda de aceite"
                                 class="flex-1 px-3 py-1.5 text-sm" />
                             <button type="button" id="btn-reanalyze-food" onclick="reanalyzeCurrentFood()"
                                 class="px-3.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-1.5">
                                 <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
-                                <span>Re-analizar</span>
+                                <span>Corregir con IA</span>
                             </button>
                         </div>
                     </div>
@@ -2336,6 +2533,7 @@
 
     <script src="config.js"></script>
     <script src="nutrition-core.js"></script>
+    <script src="barcode-scanner.js"></script>
     <script src="script.js" defer></script>
 </body>
 

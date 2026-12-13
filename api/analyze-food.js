@@ -7,6 +7,7 @@ const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 const DEFAULT_OPENROUTER_MODEL = "nvidia/nemotron-3.5-super-vl:free";
 const DATA_URL_PREFIX_RE = /^data:image\/(jpeg|jpg|png|webp);base64,/i;
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+const VALID_MODES = new Set(["plate", "label", "text", "refine"]);
 
 function createHttpError(status, message) {
   const err = new Error(message);
@@ -131,16 +132,172 @@ function parseImagePayload(image) {
   return { mimeType, base64Data };
 }
 
-function buildNutritionPrompt(userNote) {
-  const basePrompt = [
-    "Sos un nutricionista experto. Analizá la imagen de comida y estimá sus alimentos, porciones en gramos y valores nutricionales.",
-    "Respondé únicamente con un objeto JSON válido con esta estructura exacta:",
-    '{"mealName":"Nombre descriptivo en español","items":[{"name":"Alimento","estimatedGrams":150,"calories":250,"protein":20,"carbs":15,"fat":8,"fiber":3}],"confidence":"alta|media|baja","briefNote":"Nota breve en español"}',
-    'Si la imagen no contiene alimentos ni bebidas calóricas visibles, respondé exactamente: {"noFood":true,"items":[]}',
-  ].join("\n");
+function cleanTextField(value, maxLen) {
+  return typeof value === "string" ? value.trim().slice(0, maxLen) : "";
+}
 
-  const cleanNote = typeof userNote === "string" ? userNote.trim().slice(0, 500) : "";
-  return cleanNote ? `${basePrompt}\nNota adicional del usuario: ${cleanNote}` : basePrompt;
+function serializePreviousAnalysis(prev) {
+  const compact = {
+    mealName: typeof prev.mealName === "string" ? prev.mealName : "",
+    items: prev.items.map((item) => ({
+      name: item?.name || "",
+      estimatedGrams: item?.estimatedGrams ?? 0,
+      calories: item?.calories ?? 0,
+      protein: item?.protein ?? 0,
+      carbs: item?.carbs ?? 0,
+      fat: item?.fat ?? 0,
+      fiber: item?.fiber ?? 0,
+    })),
+  };
+  if (Array.isArray(prev.suggestedAddons) && prev.suggestedAddons.length > 0) {
+    compact.suggestedAddons = prev.suggestedAddons.map((addon) => ({
+      id: addon?.id || "",
+      name: addon?.name || "",
+      estimatedGrams: addon?.estimatedGrams ?? 0,
+      calories: addon?.calories ?? 0,
+      protein: addon?.protein ?? 0,
+      carbs: addon?.carbs ?? 0,
+      fat: addon?.fat ?? 0,
+      fiber: addon?.fiber ?? 0,
+      enabled: Boolean(addon?.enabled),
+    }));
+  }
+  return JSON.stringify(compact).slice(0, 6000);
+}
+
+function validateAnalyzeRequest(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, status: 400, error: "Imagen inválida o faltante" };
+  }
+
+  const rawMode = body.mode;
+  const mode = rawMode === undefined ? "plate" : rawMode;
+  if (typeof mode !== "string" || !VALID_MODES.has(mode)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Modo de análisis inválido. Usá plate, label, text o refine.",
+    };
+  }
+
+  const userNote = cleanTextField(body.userNote, 500);
+  const text = cleanTextField(body.text, 1500);
+  const correction = cleanTextField(body.correction, 1000);
+
+  if (mode === "plate" || mode === "label") {
+    const parsedImage = parseImagePayload(body.image);
+    if (!parsedImage) {
+      return { ok: false, status: 400, error: "Imagen inválida o faltante" };
+    }
+    if (parsedImage.tooLarge) {
+      return { ok: false, status: 413, error: "Imagen demasiado pesada" };
+    }
+    return { ok: true, mode, parsedImage, userNote };
+  }
+
+  if (mode === "text") {
+    if (!text && !userNote) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Describí la comida o agregá una nota para analizar",
+      };
+    }
+    return { ok: true, mode, parsedImage: null, text, userNote };
+  }
+
+  const prev = body.previousAnalysis;
+  const hasValidPrev = Boolean(
+    prev &&
+      typeof prev === "object" &&
+      !Array.isArray(prev) &&
+      Array.isArray(prev.items) &&
+      prev.items.length > 0,
+  );
+  if (!hasValidPrev) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Falta el análisis previo con alimentos para corregir",
+    };
+  }
+  if (!correction && !userNote) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Indicá qué corrección aplicar al análisis",
+    };
+  }
+  return {
+    ok: true,
+    mode,
+    parsedImage: null,
+    previousAnalysis: prev,
+    correction,
+    userNote,
+  };
+}
+
+function buildNutritionPrompt({ mode = "plate", text = "", userNote = "", previousAnalysis = null, correction = "" }) {
+  if (mode === "label") {
+    const lines = [
+      "Sos un nutricionista experto en lectura OCR de tablas nutricionales e información nutricional de envases.",
+      "Leé la etiqueta nutricional de la imagen y extraé con exactitud los valores por porción y por cada 100g (o 100ml si es bebida).",
+      "Si el envase muestra valores solo por porción, calculá también per100g proporcionalmente; si muestra solo por 100g, usá la porción indicada o 100g.",
+      "Verificá coherencia calórica con 4*proteína + 4*carbohidratos + 9*grasas.",
+      "Respondé únicamente con un objeto JSON válido con esta estructura exacta:",
+      '{"mealName":"Nombre del producto","items":[{"name":"Producto (1 porción)","estimatedGrams":30,"calories":120,"protein":24,"carbs":2,"fat":1.5,"fiber":0}],"labelInfo":{"servingGrams":30,"servingLabel":"30 g (1 porción)","per100g":{"calories":400,"protein":80,"carbs":6.7,"fat":5,"fiber":0}},"confidence":"alta|media|baja","briefNote":"Nota breve en español"}',
+      'Si no se distingue una etiqueta nutricional ni datos nutricionales legibles, respondé exactamente: {"noFood":true,"items":[]}',
+    ];
+    if (userNote) lines.push(`Nota adicional del usuario: ${userNote}`);
+    return lines.join("\n");
+  }
+
+  if (mode === "text") {
+    const description = [text, userNote].filter(Boolean).join(" — ");
+    const lines = [
+      "Sos un nutricionista deportivo experto en cocina argentina y nutrición fitness.",
+      "Analizá la descripción textual de la comida, estimá pesos realistas en gramos (usando pesos en estado cocido para arroz, pastas, legumbres y carnes cocidas si no se aclara lo contrario) y calculá sus macronutrientes.",
+      "Reconocé platos y alimentos habituales (milanesa, empanadas, carne, pollo, huevos, palta, batido de proteína, avena, etc.).",
+      "Verificá coherencia calórica con 4*proteína + 4*carbohidratos + 9*grasas e incluí suggestedAddons opcionales si corresponde (aceite de cocción, aderezos, queso).",
+      "Respondé únicamente con un objeto JSON válido con esta estructura exacta:",
+      '{"mealName":"Nombre descriptivo en español","items":[{"name":"Alimento","estimatedGrams":150,"calories":250,"protein":20,"carbs":15,"fat":8,"fiber":3}],"suggestedAddons":[{"id":"addon-1","name":"Aceite de oliva","estimatedGrams":10,"calories":88,"protein":0,"carbs":0,"fat":10,"fiber":0}],"confidence":"alta|media|baja","briefNote":"Nota breve en español"}',
+      'Si el texto no describe ningún alimento ni bebida calórica, respondé exactamente: {"noFood":true,"items":[]}',
+      `Descripción de la comida: ${description}`,
+    ];
+    return lines.join("\n");
+  }
+
+  if (mode === "refine") {
+    const changeInstruction = [correction, userNote].filter(Boolean).join(" — ");
+    const lines = [
+      "Sos un nutricionista deportivo experto. Debés corregir un análisis nutricional previo según la indicación del usuario.",
+      "Reglas obligatorias:",
+      "- Preservar los items no afectados exactamente o sin alteraciones innecesarias.",
+      "- Ajustar, reemplazar, agregar o quitar únicamente los alimentos o gramos indicados en la corrección.",
+      "- Recalcular calorías y macros coherentemente con 4*proteína + 4*carbohidratos + 9*grasas.",
+      "Respondé únicamente con un objeto JSON válido con esta estructura exacta:",
+      '{"mealName":"Nombre descriptivo en español","items":[{"name":"Alimento","estimatedGrams":150,"calories":250,"protein":20,"carbs":15,"fat":8,"fiber":3}],"suggestedAddons":[{"id":"addon-1","name":"Aceite de oliva","estimatedGrams":10,"calories":88,"protein":0,"carbs":0,"fat":10,"fiber":0}],"confidence":"alta|media|baja","briefNote":"Nota breve en español"}',
+      `Análisis previo: ${serializePreviousAnalysis(previousAnalysis)}`,
+      `Corrección del usuario: ${changeInstruction}`,
+    ];
+    return lines.join("\n");
+  }
+
+  const lines = [
+    "Sos un nutricionista deportivo experto. Analizá la imagen de comida y estimá sus alimentos, porciones en gramos y valores nutricionales.",
+    "Calibración visual y nutricional:",
+    "- Usá referencias visuales de escala presentes en la foto (tamaño de plato ~26 cm, cubiertos, vaso o referencia de mano/puño) para estimar gramos reales.",
+    "- Calibrá los pesos en estado cocido para arroz, pastas, legumbres y carnes cocidas (no uses peso en crudo salvo que el alimento esté crudo).",
+    "- Identificá con precisión comidas argentinas y fitness habituales: milanesa (al horno o frita), empanadas, carne vacuna, pollo, huevos, palta, batido proteico, etc.",
+    "- Verificá coherencia calórica con 4*proteína + 4*carbohidratos + 9*grasas.",
+    "- Si puede haber calorías ocultas probables (aceite de cocción/oliva, aderezo, queso rallado, manteca), incluilas en suggestedAddons[] (de lo contrario enviá suggestedAddons: []).",
+    "Respondé únicamente con un objeto JSON válido con esta estructura exacta:",
+    '{"mealName":"Nombre descriptivo en español","items":[{"name":"Alimento","estimatedGrams":150,"calories":250,"protein":20,"carbs":15,"fat":8,"fiber":3}],"suggestedAddons":[{"id":"addon-1","name":"Aceite de oliva","estimatedGrams":10,"calories":88,"protein":0,"carbs":0,"fat":10,"fiber":0}],"confidence":"alta|media|baja","briefNote":"Nota breve en español"}',
+    'Si la imagen no contiene alimentos ni bebidas calóricas visibles, respondé exactamente: {"noFood":true,"items":[]}',
+  ];
+  if (userNote) lines.push(`Nota adicional del usuario: ${userNote}`);
+  return lines.join("\n");
 }
 
 async function callGemini({ fetchImpl, apiKey, model, mimeType, base64Data, prompt, timeoutMs = FETCH_TIMEOUT_MS }) {
@@ -148,19 +305,17 @@ async function callGemini({ fetchImpl, apiKey, model, mimeType, base64Data, prom
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const parts = [{ text: prompt }];
+    if (mimeType && base64Data) {
+      parts.push({ inline_data: { mime_type: mimeType, data: base64Data } });
+    }
+
     const response = await fetchImpl(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
       body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: mimeType, data: base64Data } },
-            ],
-          },
-        ],
+        contents: [{ parts }],
         generationConfig: {
           responseMimeType: "application/json",
           temperature: 0.2,
@@ -173,9 +328,9 @@ async function callGemini({ fetchImpl, apiKey, model, mimeType, base64Data, prom
     }
 
     const payload = await response.json();
-    const parts = payload?.candidates?.[0]?.content?.parts;
-    const text = Array.isArray(parts)
-      ? parts.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n").trim()
+    const responseParts = payload?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(responseParts)
+      ? responseParts.map((part) => (typeof part?.text === "string" ? part.text : "")).join("\n").trim()
       : "";
 
     return { ok: true, normalized: normalizeNutritionAnalysis(text) };
@@ -188,6 +343,16 @@ async function callOpenRouter({ fetchImpl, apiKey, model, mimeType, base64Data, 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const content = mimeType && base64Data
+      ? [
+          { type: "text", text: prompt },
+          {
+            type: "image_url",
+            image_url: { url: `data:${mimeType};base64,${base64Data}` },
+          },
+        ]
+      : prompt;
+
     const response = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -201,13 +366,7 @@ async function callOpenRouter({ fetchImpl, apiKey, model, mimeType, base64Data, 
         messages: [
           {
             role: "user",
-            content: [
-              { type: "text", text: prompt },
-              {
-                type: "image_url",
-                image_url: { url: `data:${mimeType};base64,${base64Data}` },
-              },
-            ],
+            content,
           },
         ],
       }),
@@ -268,16 +427,9 @@ function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS
       return sendJson(res, error.status || 400, { error: error.message || "JSON inválido" });
     }
 
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return sendJson(res, 400, { error: "Imagen inválida o faltante" });
-    }
-
-    const parsedImage = parseImagePayload(body.image);
-    if (!parsedImage) {
-      return sendJson(res, 400, { error: "Imagen inválida o faltante" });
-    }
-    if (parsedImage.tooLarge) {
-      return sendJson(res, 413, { error: "Imagen demasiado pesada" });
+    const validated = validateAnalyzeRequest(body);
+    if (!validated.ok) {
+      return sendJson(res, validated.status, { error: validated.error });
     }
 
     const resolvedEnv = env || process.env;
@@ -295,7 +447,9 @@ function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS
       return sendJson(res, 500, { error: "Fetch API no disponible" });
     }
 
-    const prompt = buildNutritionPrompt(body.userNote);
+    const prompt = buildNutritionPrompt(validated);
+    const mimeType = validated.parsedImage ? validated.parsedImage.mimeType : null;
+    const base64Data = validated.parsedImage ? validated.parsedImage.base64Data : null;
     const geminiModel = String(resolvedEnv.GEMINI_MODEL || "").trim() || DEFAULT_GEMINI_MODEL;
     const openrouterModel = String(resolvedEnv.OPENROUTER_MODEL || "").trim() || DEFAULT_OPENROUTER_MODEL;
 
@@ -313,8 +467,8 @@ function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS
           fetchImpl: resolvedFetch,
           apiKey: geminiApiKey,
           model: geminiModel,
-          mimeType: parsedImage.mimeType,
-          base64Data: parsedImage.base64Data,
+          mimeType,
+          base64Data,
           prompt,
           timeoutMs,
         });
@@ -340,8 +494,8 @@ function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS
           fetchImpl: resolvedFetch,
           apiKey: openrouterApiKey,
           model: openrouterModel,
-          mimeType: parsedImage.mimeType,
-          base64Data: parsedImage.base64Data,
+          mimeType,
+          base64Data,
           prompt,
           timeoutMs,
         });

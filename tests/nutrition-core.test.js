@@ -150,6 +150,16 @@ test('publishes the same API on the browser global', () => {
   vm.runInNewContext(source, context);
   assert.deepEqual(Array.from(context.window.NutritionCore.MEAL_TYPES), NutritionCore.MEAL_TYPES);
   assert.equal(typeof context.window.NutritionCore.normalizeNutritionAnalysis, 'function');
+  for (const fn of [
+    'validateItemCalories',
+    'classifyMealTypeByHour',
+    'applyPortionMultiplier',
+    'toggleSuggestedAddon',
+    'mergeActiveAddons',
+    'normalizeOpenFoodFactsProduct'
+  ]) {
+    assert.equal(typeof context.window.NutritionCore[fn], 'function', `Expected ${fn} on window.NutritionCore`);
+  }
 });
 
 test('clamps negative AI nutrient values and estimatedGrams to zero in normalizeNutritionAnalysis', () => {
@@ -184,4 +194,370 @@ test('clamps negative AI nutrient values and estimatedGrams to zero in normalize
   assert.equal(item.fiber, 0);
   assert.equal(item.baseFiber, 0);
   assert.deepEqual(result.data.totals, { calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 });
+});
+
+test('validateItemCalories enforces 4P+4C+9G bounds, zero rules, threshold, and preserves fields', () => {
+  const coherent = NutritionCore.validateItemCalories({
+    id: 'x1',
+    name: 'Pollo con arroz',
+    estimatedGrams: 200,
+    calories: 275,
+    protein: 30,
+    carbs: 20,
+    fat: 10,
+    fiber: 2,
+    extra: 'keep'
+  });
+  assert.equal(coherent.calories, 275);
+  assert.equal(coherent.extra, 'keep');
+
+  const inflated = NutritionCore.validateItemCalories({
+    name: 'Pollo',
+    calories: 900,
+    protein: 30,
+    carbs: 20,
+    fat: 10
+  });
+  assert.equal(inflated.calories, 290);
+  assert.equal(inflated.fiber, 0);
+
+  const zeroCals = NutritionCore.validateItemCalories({
+    name: 'Pollo',
+    calories: 0,
+    protein: 30,
+    carbs: 20,
+    fat: 10
+  });
+  assert.equal(zeroCals.calories, 290);
+
+  const zeroMacrosHighCals = NutritionCore.validateItemCalories({
+    name: 'Agua',
+    calories: 100,
+    protein: 0,
+    carbs: 0,
+    fat: 0
+  });
+  assert.equal(zeroMacrosHighCals.calories, 0);
+
+  const zeroMacrosTraceCals = NutritionCore.validateItemCalories({
+    name: 'Gaseosa light',
+    calories: 15,
+    protein: 0,
+    carbs: 0,
+    fat: 0
+  });
+  assert.equal(zeroMacrosTraceCals.calories, 15);
+
+  const strictThreshold = NutritionCore.validateItemCalories({
+    name: 'Snack',
+    calories: 320,
+    protein: 30,
+    carbs: 20,
+    fat: 10
+  }, 0.05);
+  assert.equal(strictThreshold.calories, 290);
+
+  const negativeMacros = NutritionCore.validateItemCalories({
+    calories: -10,
+    protein: -5,
+    carbs: 10,
+    fat: 2
+  });
+  assert.equal(negativeMacros.protein, 0);
+  assert.equal(negativeMacros.calories, 58);
+});
+
+test('normalizeNutritionAnalysis corrects incoherent calories and normalizes suggestedAddons and labelInfo', () => {
+  const result = NutritionCore.normalizeNutritionAnalysis({
+    mealName: 'Pollo grillado',
+    confidence: 'alta',
+    items: [
+      { name: 'Pechuga', estimatedGrams: 150, calories: 900, protein: 30, carbs: 20, fat: 10, fiber: 0 },
+      { name: 'Arroz', estimatedGrams: 100, calories: 0, protein: 2.5, carbs: 28, fat: 0.3, fiber: 0.4 }
+    ],
+    suggestedAddons: [
+      { id: 'oil-1', name: 'Aceite de oliva', estimatedGrams: 10, calories: 250, protein: 0, carbs: 0, fat: 10, enabled: true },
+      { name: 'Queso rallado', estimatedGrams: 15, calories: 60, protein: 5, carbs: 0.5, fat: 4.5, fiber: 0 },
+      null,
+      { name: '   ', calories: 50, protein: 1, carbs: 1, fat: 1 },
+      { name: 'Malformado', calories: 'nope', protein: 1, carbs: 1, fat: 1 }
+    ],
+    labelInfo: {
+      servingGrams: 30,
+      servingLabel: '1 porción (30 g)',
+      per100g: { calories: 999, protein: 20, carbs: 10, fat: 5, fiber: 3 }
+    }
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.data.items[0].calories, 290);
+  assert.equal(result.data.items[0].baseCalories, 290);
+  assert.equal(result.data.items[1].calories, 125);
+  assert.equal(result.data.items[1].baseCalories, 125);
+  assert.equal(result.data.totals.calories, 415);
+
+  assert.equal(result.data.suggestedAddons.length, 2);
+  assert.deepEqual(result.data.suggestedAddons[0], {
+    id: 'oil-1',
+    name: 'Aceite de oliva',
+    estimatedGrams: 10,
+    calories: 90,
+    protein: 0,
+    carbs: 0,
+    fat: 10,
+    fiber: 0,
+    enabled: true,
+    baseGrams: 10,
+    baseCalories: 90,
+    baseProtein: 0,
+    baseCarbs: 0,
+    baseFat: 10,
+    baseFiber: 0
+  });
+  assert.equal(result.data.suggestedAddons[1].enabled, false);
+  assert.equal(result.data.suggestedAddons[1].calories, 60);
+
+  assert.deepEqual(result.data.labelInfo, {
+    servingGrams: 30,
+    servingLabel: '1 porción (30 g)',
+    per100g: { calories: 165, protein: 20, carbs: 10, fat: 5, fiber: 3 }
+  });
+
+  const minimal = NutritionCore.normalizeNutritionAnalysis({
+    items: [{ name: 'Huevo', estimatedGrams: 60, calories: 85, protein: 7.5, carbs: 0.6, fat: 6 }]
+  });
+  assert.deepEqual(minimal.data.suggestedAddons, []);
+  assert.equal(minimal.data.labelInfo, null);
+});
+
+test('classifyMealTypeByHour maps hours and Dates to expected meal types', () => {
+  assert.equal(NutritionCore.classifyMealTypeByHour(5), 'Desayuno');
+  assert.equal(NutritionCore.classifyMealTypeByHour(7), 'Desayuno');
+  assert.equal(NutritionCore.classifyMealTypeByHour(10), 'Desayuno');
+  assert.equal(NutritionCore.classifyMealTypeByHour(11), 'Almuerzo');
+  assert.equal(NutritionCore.classifyMealTypeByHour(13), 'Almuerzo');
+  assert.equal(NutritionCore.classifyMealTypeByHour(15), 'Almuerzo');
+  assert.equal(NutritionCore.classifyMealTypeByHour(16), 'Merienda');
+  assert.equal(NutritionCore.classifyMealTypeByHour(17), 'Merienda');
+  assert.equal(NutritionCore.classifyMealTypeByHour(19), 'Merienda');
+  assert.equal(NutritionCore.classifyMealTypeByHour(20), 'Cena');
+  assert.equal(NutritionCore.classifyMealTypeByHour(21), 'Cena');
+  assert.equal(NutritionCore.classifyMealTypeByHour(23), 'Cena');
+  assert.equal(NutritionCore.classifyMealTypeByHour(0), 'Snack');
+  assert.equal(NutritionCore.classifyMealTypeByHour(2), 'Snack');
+  assert.equal(NutritionCore.classifyMealTypeByHour(4), 'Snack');
+  assert.equal(NutritionCore.classifyMealTypeByHour(new Date(2026, 11, 13, 14, 30)), 'Almuerzo');
+  assert.ok(NutritionCore.MEAL_TYPES.includes(NutritionCore.classifyMealTypeByHour()));
+});
+
+test('applyPortionMultiplier rescales items immutably from baseGrams and clamps negative multiplier', () => {
+  const original = [
+    {
+      id: 'i1',
+      name: 'Avena',
+      estimatedGrams: 100,
+      calories: 389,
+      protein: 16.9,
+      carbs: 66.3,
+      fat: 6.9,
+      fiber: 10.6,
+      baseGrams: 100,
+      baseCalories: 389,
+      baseProtein: 16.9,
+      baseCarbs: 66.3,
+      baseFat: 6.9,
+      baseFiber: 10.6
+    }
+  ];
+  const scaled15 = NutritionCore.applyPortionMultiplier(original, 1.5);
+  assert.notEqual(scaled15, original);
+  assert.notEqual(scaled15[0], original[0]);
+  assert.equal(original[0].estimatedGrams, 100);
+  assert.equal(scaled15[0].estimatedGrams, 150);
+  assert.equal(scaled15[0].calories, 584);
+  closeTo(scaled15[0].protein, 25.4);
+
+  const scaled05 = NutritionCore.applyPortionMultiplier(scaled15, 0.5);
+  assert.equal(scaled05[0].estimatedGrams, 50);
+  assert.equal(scaled05[0].calories, 195);
+
+  const clampedNeg = NutritionCore.applyPortionMultiplier(original, -2);
+  assert.equal(clampedNeg[0].estimatedGrams, 0);
+  assert.equal(clampedNeg[0].calories, 0);
+});
+
+test('toggleSuggestedAddon flips enabled immutably and mergeActiveAddons appends enabled addons cleanly', () => {
+  const items = [food({ id: 'i1', calories: 389, protein: 16.9, carbs: 66.3, fat: 6.9, fiber: 10.6 })];
+  const addons = [
+    {
+      id: 'a1',
+      name: 'Aceite de oliva',
+      estimatedGrams: 10,
+      calories: 90,
+      protein: 0,
+      carbs: 0,
+      fat: 10,
+      fiber: 0,
+      enabled: false,
+      baseGrams: 10,
+      baseCalories: 90,
+      baseProtein: 0,
+      baseCarbs: 0,
+      baseFat: 10,
+      baseFiber: 0
+    },
+    {
+      id: 'a2',
+      name: 'Semillas de chía',
+      estimatedGrams: 10,
+      calories: 49,
+      protein: 1.7,
+      carbs: 4.2,
+      fat: 3.1,
+      fiber: 3.4,
+      enabled: false
+    }
+  ];
+
+  const toggled = NutritionCore.toggleSuggestedAddon(addons, 'a1');
+  assert.notEqual(toggled, addons);
+  assert.equal(addons[0].enabled, false);
+  assert.equal(toggled[0].enabled, true);
+  assert.equal(toggled[1].enabled, false);
+
+  const merged = NutritionCore.mergeActiveAddons(items, toggled);
+  assert.equal(items.length, 1);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[1].name, 'Aceite de oliva');
+  assert.equal(NutritionCore.calculateMealTotals(merged).calories, 479);
+});
+
+test('normalizeOpenFoodFactsProduct validates barcodes, errors, serving parsing, and nutriments', () => {
+  for (const badCode of ['', null, undefined, '1234567', '123456789012345', '77900abc1234']) {
+    const res = NutritionCore.normalizeOpenFoodFactsProduct({}, badCode);
+    assert.equal(res.ok, false);
+    assert.equal(res.errorCode, 'INVALID_BARCODE');
+  }
+
+  const upstreamErr = NutritionCore.normalizeOpenFoodFactsProduct(null, '7790040123456');
+  assert.equal(upstreamErr.ok, false);
+  assert.equal(upstreamErr.errorCode, 'UPSTREAM_ERROR');
+
+  for (const notFoundPayload of [{ status: 0 }, { status: 1, product: null }]) {
+    const notFound = NutritionCore.normalizeOpenFoodFactsProduct(notFoundPayload, '7790040123456');
+    assert.equal(notFound.ok, false);
+    assert.equal(notFound.errorCode, 'PRODUCT_NOT_FOUND');
+  }
+
+  const fullHit = NutritionCore.normalizeOpenFoodFactsProduct({
+    status: 1,
+    product: {
+      product_name_es: 'Yogur Proteico Vainilla',
+      brands: 'Ser, Danone',
+      serving_quantity: 170,
+      serving_size: '1 pote (170 g)',
+      nutriments: {
+        'energy-kcal_serving': 110,
+        proteins_serving: 15,
+        carbohydrates_serving: 9,
+        fat_serving: 1.5,
+        fiber_serving: 0
+      }
+    }
+  }, '7790040123456');
+
+  assert.equal(fullHit.ok, true);
+  assert.equal(fullHit.data.mealName, 'Yogur Proteico Vainilla (Ser)');
+  assert.equal(fullHit.data.brand, 'Ser');
+  assert.equal(fullHit.data.barcode, '7790040123456');
+  assert.equal(fullHit.data.confidence, 'alta');
+  assert.equal(fullHit.data.servingFallback, false);
+  assert.equal(fullHit.data.servingText, '1 pote (170 g)');
+  assert.deepEqual(fullHit.data.suggestedAddons, []);
+  assert.equal(fullHit.data.items[0].estimatedGrams, 170);
+  assert.equal(fullHit.data.items[0].calories, 110);
+  assert.equal(fullHit.data.items[0].baseCalories, 110);
+  assert.equal(fullHit.data.totals.protein, 15);
+
+  const kjAndRegex = NutritionCore.normalizeOpenFoodFactsProduct({
+    status: 1,
+    product: {
+      product_name: 'Barrita Cereal',
+      serving_size: '1 unidad 35,5 g',
+      nutriments: {
+        energy_serving: 627.6,
+        proteins_100g: 10,
+        carbohydrates_100g: 60,
+        fat_100g: 12,
+        fiber_100g: 5
+      }
+    }
+  }, '77900401');
+  assert.equal(kjAndRegex.ok, true);
+  assert.equal(kjAndRegex.data.servingFallback, false);
+  assert.equal(kjAndRegex.data.items[0].estimatedGrams, 35.5);
+  assert.equal(kjAndRegex.data.items[0].calories, 150);
+  closeTo(kjAndRegex.data.items[0].protein, 3.6);
+  closeTo(kjAndRegex.data.items[0].carbs, 21.3);
+  closeTo(kjAndRegex.data.items[0].fat, 4.3);
+
+  const fallback100g = NutritionCore.normalizeOpenFoodFactsProduct({
+    status: 1,
+    product: {
+      generic_name: 'Avena instantánea',
+      nutriments: {
+        'energy-kcal_100g': 900,
+        proteins_100g: 14,
+        carbohydrates_100g: 66,
+        fat_100g: 7,
+        fiber_100g: 10
+      }
+    }
+  }, '001234567890');
+  assert.equal(fallback100g.ok, true);
+  assert.equal(fallback100g.data.servingFallback, true);
+  assert.equal(fallback100g.data.items[0].estimatedGrams, 100);
+  assert.equal(fallback100g.data.items[0].calories, 383);
+  assert.equal(fallback100g.data.totals.calories, 383);
+});
+
+test('normalizeLabelInfo returns null for empty objects or empty per100g and preserves partial valid labelInfo', () => {
+  const baseItem = [{ name: 'Yogur', estimatedGrams: 170, calories: 110, protein: 15, carbs: 9, fat: 1.5 }];
+
+  const emptyLabel = NutritionCore.normalizeNutritionAnalysis({ items: baseItem, labelInfo: {} });
+  assert.equal(emptyLabel.ok, true);
+  assert.equal(emptyLabel.data.labelInfo, null);
+
+  const emptyPer100 = NutritionCore.normalizeNutritionAnalysis({ items: baseItem, labelInfo: { per100g: {} } });
+  assert.equal(emptyPer100.ok, true);
+  assert.equal(emptyPer100.data.labelInfo, null);
+
+  const fiberOnlyPer100 = NutritionCore.normalizeNutritionAnalysis({
+    items: baseItem,
+    labelInfo: { servingGrams: 0, servingLabel: '   ', per100g: { fiber: 2 } }
+  });
+  assert.equal(fiberOnlyPer100.ok, true);
+  assert.equal(fiberOnlyPer100.data.labelInfo, null);
+
+  const servingOnly = NutritionCore.normalizeNutritionAnalysis({
+    items: baseItem,
+    labelInfo: { servingGrams: 30, per100g: {} }
+  });
+  assert.equal(servingOnly.ok, true);
+  assert.deepEqual(servingOnly.data.labelInfo, {
+    servingGrams: 30,
+    servingLabel: '',
+    per100g: null
+  });
+
+  const per100Only = NutritionCore.normalizeNutritionAnalysis({
+    items: baseItem,
+    labelInfo: { per100g: { calories: 200, protein: 10, carbs: 20, fat: 8 } }
+  });
+  assert.equal(per100Only.ok, true);
+  assert.deepEqual(per100Only.data.labelInfo, {
+    servingGrams: 0,
+    servingLabel: '',
+    per100g: { calories: 200, protein: 10, carbs: 20, fat: 8, fiber: 0 }
+  });
 });
