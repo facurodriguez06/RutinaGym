@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=7">
+    <link rel="stylesheet" href="styles.css?v=8">
 
     <style>
         /* Hide Number Input Spinners */
@@ -2091,8 +2091,8 @@
 
     <!-- Food Scanner & Meal Editor Modal -->
     <div id="food-scanner-modal"
-        class="fixed inset-0 z-[75] hidden items-center justify-center p-4">
-        <div id="food-scanner-dialog" class="bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        class="fixed inset-0 z-[75] hidden items-center justify-center p-4 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-[calc(env(safe-area-inset-bottom,0px)+0.75rem)]">
+        <div id="food-scanner-dialog" class="bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl max-w-2xl w-full max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-1.5rem)] flex flex-col overflow-hidden">
             <!-- Modal Header (shown on loading / review) -->
             <div id="food-scanner-header" class="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between shrink-0">
                 <div class="flex items-center gap-2.5">
@@ -2117,7 +2117,7 @@
                 <!-- Step 1: Full-Screen Native Camera Capture -->
                 <div id="food-scanner-capture-step" class="flex-1 min-h-0 flex flex-col bg-black relative">
                     <!-- Floating Top Controls Over Video -->
-                    <div class="absolute top-0 left-0 right-0 z-20 px-4 pt-[max(0.875rem,env(safe-area-inset-top))] pb-3 flex items-center justify-between pointer-events-none">
+                    <div class="absolute top-0 left-0 right-0 z-20 px-4 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-3 flex items-center justify-between pointer-events-none">
                         <button type="button" onclick="closeFoodScannerModal()" aria-label="Cerrar cámara"
                             class="pointer-events-auto w-10 h-10 rounded-full bg-black/65 border border-white/15 text-white flex items-center justify-center hover:bg-black/85">
                             <i data-lucide="x" class="w-5 h-5"></i>
@@ -2140,8 +2140,8 @@
                     </div>
 
                     <!-- Live Edge-to-Edge Viewfinder -->
-                    <div class="relative flex-1 min-h-0 bg-black flex items-center justify-center overflow-hidden">
-                        <video id="food-camera-video" class="w-full h-full object-cover" playsinline muted autoplay></video>
+                    <div class="relative flex-1 min-h-0 bg-black overflow-hidden">
+                        <video id="food-camera-video" class="absolute inset-0 w-full h-full object-cover" playsinline muted autoplay></video>
 
                         <!-- Centered Precision Framing Brackets -->
                         <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none p-8 gap-3">
