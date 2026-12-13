@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=10">
+    <link rel="stylesheet" href="styles.css?v=11">
 
     <style>
         /* Hide Number Input Spinners */
@@ -1088,19 +1088,20 @@
     <!-- Floating iOS Glass Bottom Navigation (Mobile) -->
     <nav id="mobile-glass-nav" aria-label="Navegación principal"
         class="md:hidden fixed left-1/2 -translate-x-1/2 bottom-[max(0.75rem,env(safe-area-inset-bottom,12px))] z-30 glass-bottom-nav">
-        <button type="button" data-nav-view="routine" onclick="navigateTo('routine')" class="glass-nav-item active">
+        <div id="glass-nav-indicator" class="glass-nav-indicator" aria-hidden="true"></div>
+        <button type="button" data-nav-view="routine" data-nav-index="0" onclick="navigateTo('routine')" class="glass-nav-item active">
             <i data-lucide="dumbbell" class="w-5 h-5"></i>
             <span>Rutina</span>
         </button>
-        <button type="button" data-nav-view="nutrition" onclick="navigateTo('nutrition')" class="glass-nav-item">
+        <button type="button" data-nav-view="nutrition" data-nav-index="1" onclick="navigateTo('nutrition')" class="glass-nav-item">
             <i data-lucide="utensils" class="w-5 h-5"></i>
             <span>Nutrición</span>
         </button>
-        <button type="button" data-nav-view="water" onclick="navigateTo('water')" class="glass-nav-item">
+        <button type="button" data-nav-view="water" data-nav-index="2" onclick="navigateTo('water')" class="glass-nav-item">
             <i data-lucide="droplets" class="w-5 h-5"></i>
             <span>Agua</span>
         </button>
-        <button type="button" data-nav-view="stats" onclick="navigateTo('stats')" class="glass-nav-item">
+        <button type="button" data-nav-view="stats" data-nav-index="3" onclick="navigateTo('stats')" class="glass-nav-item">
             <i data-lucide="bar-chart-3" class="w-5 h-5"></i>
             <span>Progreso</span>
         </button>

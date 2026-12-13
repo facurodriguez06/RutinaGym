@@ -2128,16 +2128,92 @@ function toggleSidebar() {
   }
 }
 
+function updateGlassNavIndicator(view) {
+  const indicator = document.getElementById("glass-nav-indicator");
+  const buttons = Array.from(document.querySelectorAll("#mobile-glass-nav .glass-nav-item"));
+  let activeIndex = -1;
+  buttons.forEach((btn, idx) => {
+    const isMatch = btn.getAttribute("data-nav-view") === view;
+    btn.classList.toggle("active", isMatch);
+    btn.setAttribute("aria-current", isMatch ? "page" : "false");
+    if (isMatch) activeIndex = idx;
+  });
+  if (indicator) {
+    if (activeIndex >= 0) {
+      indicator.style.opacity = "1";
+      indicator.style.transform = `translateX(${activeIndex * 100}%)`;
+    } else {
+      indicator.style.opacity = "0";
+    }
+  }
+}
+
+(function initGlassNavSwipe() {
+  if (typeof document === "undefined") return;
+  const bind = () => {
+    const nav = document.getElementById("mobile-glass-nav");
+    const indicator = document.getElementById("glass-nav-indicator");
+    if (!nav || !indicator || nav.dataset.swipeBound) return;
+    nav.dataset.swipeBound = "1";
+
+    const items = Array.from(nav.querySelectorAll(".glass-nav-item"));
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let targetIndex = 0;
+
+    const indexFromClientX = (clientX) => {
+      const rect = nav.getBoundingClientRect();
+      const innerWidth = Math.max(1, rect.width - 10);
+      const rel = Math.max(0, Math.min(innerWidth - 1, clientX - rect.left - 5));
+      return Math.max(0, Math.min(items.length - 1, Math.floor((rel / innerWidth) * items.length)));
+    };
+
+    nav.addEventListener("touchstart", (e) => {
+      if (!e.touches || !e.touches[0]) return;
+      dragging = true;
+      moved = false;
+      startX = e.touches[0].clientX;
+      targetIndex = indexFromClientX(startX);
+    }, { passive: true });
+
+    nav.addEventListener("touchmove", (e) => {
+      if (!dragging || !e.touches || !e.touches[0]) return;
+      const x = e.touches[0].clientX;
+      if (Math.abs(x - startX) > 6) moved = true;
+      if (!moved) return;
+      const rect = nav.getBoundingClientRect();
+      const slotW = (rect.width - 10) / items.length;
+      const rawOffset = Math.max(0, Math.min((items.length - 1) * slotW, x - rect.left - 5 - slotW / 2));
+      indicator.classList.add("dragging");
+      indicator.style.opacity = "1";
+      indicator.style.transform = `translateX(${rawOffset}px)`;
+      targetIndex = indexFromClientX(x);
+      items.forEach((btn, idx) => btn.classList.toggle("active", idx === targetIndex));
+    }, { passive: true });
+
+    nav.addEventListener("touchend", () => {
+      if (!dragging) return;
+      dragging = false;
+      indicator.classList.remove("dragging");
+      if (moved && items[targetIndex]) {
+        const view = items[targetIndex].getAttribute("data-nav-view");
+        if (view) navigateTo(view);
+      }
+    }, { passive: true });
+  };
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bind);
+  } else {
+    bind();
+  }
+})();
+
 function navigateTo(view) {
   currentView = view;
   const mainScroller = document.getElementById("main-scroll-container");
   if (mainScroller) mainScroller.scrollTop = 0;
-
-  document.querySelectorAll("#mobile-glass-nav .glass-nav-item").forEach((btn) => {
-    const isMatch = btn.getAttribute("data-nav-view") === view;
-    btn.classList.toggle("active", isMatch);
-    btn.setAttribute("aria-current", isMatch ? "page" : "false");
-  });
+  updateGlassNavIndicator(view);
 
   // Hide all main views
   const viewIds = [
