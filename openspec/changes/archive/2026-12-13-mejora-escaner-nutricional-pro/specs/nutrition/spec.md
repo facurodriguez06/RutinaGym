@@ -1,6 +1,6 @@
 # Delta Specification: nutrition (mejora-escaner-nutricional-pro)
 
-## ADDED / MODIFIED Requirements
+## ADDED Requirements
 
 ### Requirement: Deterministic Macro-Calorie Math Validation (`4P + 4C + 9G`)
 `normalizeNutritionAnalysis` MUST validate every item's `calories` against `protein * 4 + carbs * 4 + fat * 9` (default deviation threshold `0.25`, or positive macros with zero calories). When deviation exceeds threshold or calories are non-finite/negative, `calories` MUST be recalculated cleanly from macros, all values clamped to non-negative finite numbers, and meal `totals` recomputed from items.
