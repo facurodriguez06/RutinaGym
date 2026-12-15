@@ -705,7 +705,7 @@ function initializeRoutines() {
 const PRIMARY_FACU_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c1085";
 const PRIMARY_ALMA_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c108a";
 
-let duoState = {
+var duoState = {
   training_mode: "solo",
   onboarding_completed: true,
   partner: null,
@@ -2208,7 +2208,7 @@ loadFromCloud().then(() => {
 });
 
 // --- THEME STATE ---
-let currentTheme = localStorage.getItem("gymTheme") || "dark";
+var currentTheme = localStorage.getItem("gymTheme") || "dark";
 
 async function ensureCloudUserId() {
   return getCloudUserId();
@@ -2348,7 +2348,7 @@ async function migrateLocalStorageToCloud() {
   return true;
 }
 
-let _cloudSyncTimer = null;
+var _cloudSyncTimer = null;
 
 function scheduleCloudSync(delay = 1500) {
   clearTimeout(_cloudSyncTimer);
@@ -2992,12 +2992,12 @@ function toggleDayModal(dateKey) {
   safeCreateIcons();
 }
 
-let selectedDateKey = null;
+var selectedDateKey = null;
 
 // --- WEATHER & WATER LOGIC ---
 
 // Persistent User Data (Weights, Heights, Ages)
-let userProfile = JSON.parse(localStorage.getItem("gymUserProfile")) || {
+var userProfile = JSON.parse(localStorage.getItem("gymUserProfile")) || {
   facu: { weight: 80, height: 175, age: 23 },
   alma: { weight: 60, height: 165, age: 23 },
 };
@@ -3009,7 +3009,7 @@ if (!userProfile.facu.age) userProfile.facu.age = 23;
 if (!userProfile.alma.age) userProfile.alma.age = 23;
 
 // Water State
-let waterState = JSON.parse(localStorage.getItem("water_tracker_state")) || {
+var waterState = JSON.parse(localStorage.getItem("water_tracker_state")) || {
   facu: 0,
   alma: 0,
   facuGoal: 2500,
@@ -10436,9 +10436,9 @@ window.downloadStoryImage = downloadStoryImage;
 // ==========================================================================
 // NUTRITION SCANNER & DAILY MACRO TRACKER
 // ==========================================================================
-const NUTRITION_GOALS_KEY = "gymNutritionGoals";
-const NUTRITION_MEALS_KEY = "gymNutritionMeals";
-const NUTRITION_ACTIVE_USER_KEY = "gymNutritionActiveUser";
+var NUTRITION_GOALS_KEY = "gymNutritionGoals";
+var NUTRITION_MEALS_KEY = "gymNutritionMeals";
+var NUTRITION_ACTIVE_USER_KEY = "gymNutritionActiveUser";
 
 function getNutritionCoreApi() {
   return window.NutritionCore || {
@@ -10490,34 +10490,34 @@ function loadNutritionMealsLocal() {
   }
 }
 
-let nutritionGoals = loadNutritionGoalsLocal();
-let nutritionMeals = loadNutritionMealsLocal();
-let nutritionSelectedDate = getDateKey(new Date());
-let nutritionActiveUser = localStorage.getItem(NUTRITION_ACTIVE_USER_KEY) || (whoTrainsToday === "alma" ? "alma" : "facu");
-const expandedNutritionMealIds = new Set();
+var nutritionGoals = loadNutritionGoalsLocal();
+var nutritionMeals = loadNutritionMealsLocal();
+var nutritionSelectedDate = getDateKey(new Date());
+var nutritionActiveUser = localStorage.getItem(NUTRITION_ACTIVE_USER_KEY) || (whoTrainsToday === "alma" ? "alma" : "facu");
+var expandedNutritionMealIds = new Set();
 
-let foodCameraStream = null;
-let foodCameraDevices = [];
-let foodCameraDeviceIndex = 0;
-let foodCameraFacingMode = "environment";
-let foodCameraRequestSeq = 0;
-let foodScannerRequestSeq = 0;
-let foodScannerAbortController = null;
-let foodCameraFlashOn = false;
-let foodCameraSupportsFlash = false;
-let foodCameraSupportsZoom = false;
-let foodCameraZoom = 1;
-let foodCameraZoomRange = { min: 1, max: 1 };
-let foodBarcodeScanInterval = null;
-let foodBarcodeScanBusy = false;
-let foodBarcodeDetector = null;
-let foodBarcodeCanvas = null;
-let foodLoadingTimers = [];
-let foodSpeechRecognition = null;
-let foodSpeechTargetId = null;
-let foodSpeechButtonId = null;
+var foodCameraStream = null;
+var foodCameraDevices = [];
+var foodCameraDeviceIndex = 0;
+var foodCameraFacingMode = "environment";
+var foodCameraRequestSeq = 0;
+var foodScannerRequestSeq = 0;
+var foodScannerAbortController = null;
+var foodCameraFlashOn = false;
+var foodCameraSupportsFlash = false;
+var foodCameraSupportsZoom = false;
+var foodCameraZoom = 1;
+var foodCameraZoomRange = { min: 1, max: 1 };
+var foodBarcodeScanInterval = null;
+var foodBarcodeScanBusy = false;
+var foodBarcodeDetector = null;
+var foodBarcodeCanvas = null;
+var foodLoadingTimers = [];
+var foodSpeechRecognition = null;
+var foodSpeechTargetId = null;
+var foodSpeechButtonId = null;
 
-let foodScannerState = {
+var foodScannerState = {
   mode: "camera",
   captureMode: "plate",
   editingMealId: null,
@@ -10626,6 +10626,12 @@ function toTimestampMs(value) {
 
 function applyNutritionCloudState(state) {
   if (!state) return;
+  if (!nutritionGoals || typeof nutritionGoals !== "object") {
+    nutritionGoals = loadNutritionGoalsLocal();
+  }
+  if (!Array.isArray(nutritionMeals)) {
+    nutritionMeals = loadNutritionMealsLocal();
+  }
   let updated = false;
 
   if (Array.isArray(state.nutrition_goals) && state.nutrition_goals.length > 0) {
@@ -12816,10 +12822,10 @@ onReady(() => {
 // ============================================================================
 // MULTI-USER AUTH, THEME PREFERENCES, ACCOUNT SETTINGS & PRIVACY POLICY
 // ============================================================================
-let authSession = null;
-let authUser = null;
-let authProfile = null;
-let currentAccentColor = (() => {
+var authSession = null;
+var authUser = null;
+var authProfile = null;
+var currentAccentColor = (() => {
   try {
     return localStorage.getItem("vigor_accent_color") || "";
   } catch (_) {
