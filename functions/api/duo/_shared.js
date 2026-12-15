@@ -279,6 +279,7 @@ export async function executeDuoStatus(ctx, nowMs = Date.now()) {
     body: {
       training_mode: trainingMode,
       onboarding_completed: onboardingCompleted,
+      has_active_link: Boolean(linkRes.link || linkRes.partnerId),
       partner,
       pending_invite: pendingInvite,
     },

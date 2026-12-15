@@ -167,11 +167,11 @@ function createSwHarness({ fetchImpl } = {}) {
   };
 }
 
-test("install precaches ./auth-core.js and ./duo-core.js under CACHE_NAME gym-rutina-v34", async () => {
+test("install precaches ./auth-core.js and ./duo-core.js under CACHE_NAME gym-rutina-v35", async () => {
   const harness = createSwHarness();
   await harness.dispatchInstall();
 
-  assert.deepEqual(harness.calls.open, ["gym-rutina-v34"]);
+  assert.deepEqual(harness.calls.open, ["gym-rutina-v35"]);
   assert.equal(harness.calls.addAll.length, 1);
   const precached = harness.calls.addAll[0];
   assert.ok(precached.includes("./auth-core.js"), "Expected urlsToCache to include './auth-core.js'");
@@ -298,7 +298,7 @@ test("fetch handler caches 200 OK static GET requests and falls back to caches.m
     assert.equal(onlineHarness.calls.put.length, 1, `Expected static GET ${staticPath} to call cache.put`);
     assert.equal(onlineHarness.calls.put[0].url, req.url);
     assert.equal(onlineHarness.calls.put[0].response.cloned, true);
-    assert.ok(onlineHarness.calls.open.includes("gym-rutina-v34"));
+    assert.ok(onlineHarness.calls.open.includes("gym-rutina-v35"));
 
     const offlineHarness = createSwHarness({
       fetchImpl: async () => {

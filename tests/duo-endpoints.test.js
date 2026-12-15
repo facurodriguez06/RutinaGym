@@ -231,6 +231,7 @@ test('GET /api/duo/status returns training_mode, onboarding_completed, safe part
   assert.deepEqual(resA.json(), {
     training_mode: 'solo',
     onboarding_completed: false,
+    has_active_link: false,
     partner: null,
     pending_invite: { code: 'DUO-AB23', expires_at: futureIso },
   });
@@ -272,6 +273,7 @@ test('GET /api/duo/status returns training_mode, onboarding_completed, safe part
   const bodyB = resB.json();
   assert.equal(bodyB.training_mode, 'duo');
   assert.equal(bodyB.onboarding_completed, true);
+  assert.equal(bodyB.has_active_link, true);
   assert.equal(bodyB.pending_invite, null);
   assert.deepEqual(bodyB.partner, {
     id: USER_B,

@@ -708,6 +708,7 @@ const PRIMARY_ALMA_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c108a";
 var duoState = {
   training_mode: "solo",
   onboarding_completed: true,
+  has_active_link: false,
   partner: null,
   pending_invite: null,
 };
@@ -13977,6 +13978,7 @@ async function refreshDuoStatus() {
   duoState = {
     training_mode: data.training_mode === "duo" ? "duo" : "solo",
     onboarding_completed: Boolean(data.onboarding_completed),
+    has_active_link: Boolean(data.has_active_link || (data.partner && data.partner.id)),
     partner: data.partner && data.partner.id
       ? (core && typeof core.normalizePartnerSummary === "function"
           ? core.normalizePartnerSummary(data.partner)
@@ -14036,6 +14038,10 @@ async function generateDuoInvite(source = "onboarding") {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data?.code) {
+      if (data?.errorCode === "DUO_ALREADY_LINKED") {
+        duoState.has_active_link = true;
+        renderAccountDuoSection();
+      }
       throw new Error(data?.error || `No se pudo generar el código (${response.status}).`);
     }
     duoState.pending_invite = { code: data.code, expires_at: data.expires_at || null };
@@ -14108,6 +14114,7 @@ async function submitDuoJoinWithCode(rawCode, source = "onboarding") {
 
     duoState.training_mode = "duo";
     duoState.onboarding_completed = true;
+    duoState.has_active_link = true;
     duoState.pending_invite = null;
     duoState.partner = data.partner && data.partner.id
       ? (core && typeof core.normalizePartnerSummary === "function"
@@ -14169,32 +14176,35 @@ function renderAccountDuoSection() {
 
   const isDuo = duoState?.training_mode === "duo";
   const hasPartner = Boolean(duoState?.partner && duoState.partner.id);
+  const hasActiveLink = hasPartner || Boolean(duoState?.has_active_link);
   const badge = document.getElementById("account-duo-mode-badge");
   if (badge) {
-    badge.textContent = hasPartner ? "Dúo activo" : isDuo ? "Dúo (sin vincular)" : "Solo";
+    badge.textContent = hasPartner ? "Dúo activo" : hasActiveLink ? "Vínculo activo" : isDuo ? "Dúo (sin vincular)" : "Solo";
   }
 
   const soloBtn = document.getElementById("btn-account-mode-solo");
   const duoBtn = document.getElementById("btn-account-mode-duo");
   if (soloBtn) {
-    soloBtn.classList.toggle("duo-mode-btn-active", !isDuo);
-    soloBtn.classList.toggle("duo-mode-btn-inactive", isDuo);
+    soloBtn.classList.toggle("duo-mode-btn-active", !isDuo && !hasActiveLink);
+    soloBtn.classList.toggle("duo-mode-btn-inactive", isDuo || hasActiveLink);
   }
   if (duoBtn) {
-    duoBtn.classList.toggle("duo-mode-btn-active", isDuo);
-    duoBtn.classList.toggle("duo-mode-btn-inactive", !isDuo);
+    duoBtn.classList.toggle("duo-mode-btn-active", isDuo || hasActiveLink);
+    duoBtn.classList.toggle("duo-mode-btn-inactive", !isDuo && !hasActiveLink);
   }
 
   const unlinkedBox = document.getElementById("account-duo-unlinked-box");
   const linkedBox = document.getElementById("account-duo-linked-box");
-  if (unlinkedBox) unlinkedBox.classList.toggle("hidden", !isDuo || hasPartner);
-  if (linkedBox) linkedBox.classList.toggle("hidden", !hasPartner);
+  if (unlinkedBox) unlinkedBox.classList.toggle("hidden", !isDuo || hasActiveLink);
+  if (linkedBox) linkedBox.classList.toggle("hidden", !hasActiveLink);
 
-  if (hasPartner) {
+  if (hasActiveLink) {
     const partnerNameEl = document.getElementById("account-duo-partner-name");
     const partnerDotEl = document.getElementById("account-duo-partner-dot");
-    if (partnerNameEl) partnerNameEl.textContent = duoState.partner.display_name || "Compañero";
-    if (partnerDotEl) partnerDotEl.style.backgroundColor = duoState.partner.accent_color || "#0ea5e9";
+    if (partnerNameEl) {
+      partnerNameEl.textContent = hasPartner ? (duoState.partner.display_name || "Compañero") : "Vínculo activo (sin perfil de pareja)";
+    }
+    if (partnerDotEl) partnerDotEl.style.backgroundColor = (hasPartner && duoState.partner.accent_color) || "#0ea5e9";
   }
 
   syncDuoInviteDisplayUI();
@@ -14203,12 +14213,12 @@ function renderAccountDuoSection() {
 
 async function switchAccountTrainingMode(mode) {
   setAccountDuoFeedback("");
-  if (mode === "solo" && duoState?.partner?.id) {
+  if (mode === "solo" && (duoState?.partner?.id || duoState?.has_active_link)) {
     setAccountDuoFeedback("Primero confirmá la desvinculación de tu Dúo activo para volver a modo Solo.", true);
     toggleUnlinkDuoConfirmation(true);
     return;
   }
-  if (mode === "duo" && duoState?.partner?.id) {
+  if (mode === "duo" && (duoState?.partner?.id || duoState?.has_active_link)) {
     renderAccountDuoSection();
     return;
   }
@@ -14248,6 +14258,7 @@ async function confirmUnlinkDuo() {
     }
 
     duoState.training_mode = "solo";
+    duoState.has_active_link = false;
     duoState.partner = null;
     duoState.pending_invite = null;
     if (authProfile && typeof authProfile === "object") {
