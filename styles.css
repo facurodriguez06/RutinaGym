@@ -110,12 +110,12 @@ body::before {
 }
 
 /* User themes shift accent only — keep surfaces crisp neutral */
-body.theme-facu {
+body.theme-facu:not(.custom-user-accent) {
   --accent-vigor: var(--accent-facu);
   --accent-vigor-hover: var(--accent-facu-hover);
 }
 
-body.theme-alma {
+body.theme-alma:not(.custom-user-accent) {
   --accent-vigor: var(--accent-alma);
   --accent-vigor-hover: var(--accent-alma-hover);
 }
@@ -621,9 +621,9 @@ html:not(.dark) [class*="border-slate-7"] { border-color: var(--border-strong) !
 html:not(.dark) [class*="text-slate-1"],
 html:not(.dark) [class*="text-slate-2"],
 html:not(.dark) [class*="text-slate-3"],
-html:not(.dark) .text-white:not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-blue-500):not(.bg-blue-600):not(.bg-sky-500):not(.bg-sky-600):not(.bg-pink-500):not(.bg-pink-600):not(.bg-amber-600) { color: var(--text-main) !important; }
-html:not(.dark) :is(.bg-emerald-500, .bg-emerald-600, .bg-blue-500, .bg-blue-600, .bg-sky-500, .bg-sky-600, .bg-pink-500, .bg-pink-600, .bg-amber-600).text-white,
-html:not(.dark) :is(.bg-emerald-500, .bg-emerald-600, .bg-blue-500, .bg-blue-600, .bg-sky-500, .bg-sky-600, .bg-pink-500, .bg-pink-600, .bg-amber-600) .text-white { color: #ffffff !important; }
+html:not(.dark) .text-white:not(.bg-emerald-500):not(.bg-emerald-600):not(.bg-blue-500):not(.bg-blue-600):not(.bg-sky-500):not(.bg-sky-600):not(.bg-pink-500):not(.bg-pink-600):not(.bg-amber-600):not(.bg-red-600):not(.vigor-accent-btn) { color: var(--text-main) !important; }
+html:not(.dark) :is(.bg-emerald-500, .bg-emerald-600, .bg-blue-500, .bg-blue-600, .bg-sky-500, .bg-sky-600, .bg-pink-500, .bg-pink-600, .bg-amber-600, .bg-red-600, .vigor-accent-btn).text-white,
+html:not(.dark) :is(.bg-emerald-500, .bg-emerald-600, .bg-blue-500, .bg-blue-600, .bg-sky-500, .bg-sky-600, .bg-pink-500, .bg-pink-600, .bg-amber-600, .bg-red-600, .vigor-accent-btn) .text-white { color: #ffffff !important; }
 html:not(.dark) [class*="text-slate-4"],
 html:not(.dark) [class*="text-slate-5"],
 html:not(.dark) [class*="text-slate-6"] { color: var(--text-dim) !important; }
@@ -843,4 +843,41 @@ input[type="date"]:focus {
   height: 100%;
   border-radius: 999px;
   transition: width 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ==========================================================================
+   AUTH, ACCOUNT SETTINGS & PRIVACY MODALS (FLAT PRECISION)
+   ========================================================================== */
+.vigor-surface-card {
+  box-shadow: var(--shadow-modal);
+}
+
+.vigor-accent-btn {
+  background-color: var(--accent-vigor);
+  color: #ffffff !important;
+}
+
+.vigor-accent-btn:hover:not(:disabled) {
+  background-color: var(--accent-vigor-hover);
+}
+
+.accent-swatch-btn {
+  position: relative;
+  transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.accent-swatch-btn:hover {
+  transform: translateY(-1px);
+}
+
+.accent-swatch-btn.active {
+  box-shadow: 0 0 0 2px var(--bg-panel), 0 0 0 4px var(--text-main);
+  transform: scale(1.05);
+}
+
+html:not(.dark) #auth-screen-error,
+html:not(.dark) #btn-account-delete-trigger,
+html:not(.dark) #account-delete-confirm-box p {
+  color: #b91c1c !important;
 }

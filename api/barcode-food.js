@@ -1,21 +1,11 @@
 const nutritionCore = require("../nutrition-core");
+const { setCorsHeaders, sendJson, verifyRequestAuth } = require("./_auth");
+
+const CORS_METHODS = "GET, OPTIONS";
 
 const FETCH_TIMEOUT_MS = 10000;
 const BARCODE_RE = /^\d{8,14}$/;
 const OPEN_FOOD_FACTS_USER_AGENT = "VigorGym/1.0 (https://vigorgym.pages.dev)";
-
-function setCorsHeaders(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, apikey");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-}
-
-function sendJson(res, status, body) {
-  res.statusCode = status;
-  res.setHeader("Content-Type", "application/json");
-  setCorsHeaders(res);
-  res.end(JSON.stringify(body));
-}
 
 function extractBarcode(req) {
   if (req?.query && req.query.code !== undefined) {
@@ -136,18 +126,34 @@ function mapNormalizerResult(normalized) {
 /**
  * Create an HTTP handler for GET /api/barcode-food with injectable dependencies.
  */
-function createBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+function createBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs = FETCH_TIMEOUT_MS, authImpl, env } = {}) {
   return async function barcodeFoodHandler(req, res) {
     const method = (req.method || "GET").toUpperCase();
     if (method === "OPTIONS") {
       res.statusCode = 204;
-      setCorsHeaders(res);
+      setCorsHeaders(res, req, CORS_METHODS);
       res.end();
       return;
     }
 
     if (method !== "GET") {
-      return sendJson(res, 405, { error: "Método no permitido" });
+      return sendJson(res, 405, { error: "Método no permitido" }, req, CORS_METHODS);
+    }
+
+    const resolvedEnv = env || process.env;
+    const resolvedFetch = fetchImpl || globalThis.fetch;
+    const auth = await (authImpl || verifyRequestAuth)(req, {
+      env: resolvedEnv,
+      fetchImpl: resolvedFetch,
+    });
+    if (!auth.ok) {
+      return sendJson(
+        res,
+        auth.status,
+        { errorCode: auth.errorCode, error: auth.error },
+        req,
+        CORS_METHODS,
+      );
     }
 
     const code = extractBarcode(req);
@@ -155,12 +161,11 @@ function createBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs = FETCH_TIM
       return sendJson(res, 400, {
         error: "Código de barras inválido. Debe tener entre 8 y 14 dígitos.",
         errorCode: "INVALID_BARCODE",
-      });
+      }, req, CORS_METHODS);
     }
 
-    const resolvedFetch = fetchImpl || globalThis.fetch;
     if (typeof resolvedFetch !== "function") {
-      return sendJson(res, 500, { error: "Fetch API no disponible" });
+      return sendJson(res, 500, { error: "Fetch API no disponible" }, req, CORS_METHODS);
     }
 
     const resolvedNormalizer = normalizer || nutritionCore.normalizeOpenFoodFactsProduct;
@@ -168,7 +173,7 @@ function createBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs = FETCH_TIM
       return sendJson(res, 500, {
         error: "Normalizador de producto no disponible.",
         errorCode: "UPSTREAM_ERROR",
-      });
+      }, req, CORS_METHODS);
     }
 
     const upstream = await fetchOpenFoodFactsProduct({
@@ -181,12 +186,12 @@ function createBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs = FETCH_TIM
       return sendJson(res, upstream.status, {
         error: upstream.error,
         errorCode: upstream.errorCode,
-      });
+      }, req, CORS_METHODS);
     }
 
     const normalized = resolvedNormalizer(upstream.payload, code);
     const mapped = mapNormalizerResult(normalized);
-    return sendJson(res, mapped.status, mapped.body);
+    return sendJson(res, mapped.status, mapped.body, req, CORS_METHODS);
   };
 }
 

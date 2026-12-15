@@ -32,30 +32,37 @@ function extractElementById(html, id) {
 }
 
 test("project entry files exist", () => {
-  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "nutrition-core.js", "barcode-scanner.js"]) {
+  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `Expected ${file} to exist`);
   }
 });
 
-test("nutrition-core.js and barcode-scanner.js are copied by build.js, cached in sw.js, and loaded before script.js in index.html", () => {
+test("auth-core.js, nutrition-core.js, and barcode-scanner.js are copied by build.js, cached in sw.js, and loaded before script.js in index.html", () => {
   const buildJs = readFile("build.js");
+  assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]auth-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]nutrition-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]barcode-scanner\.js['"]/);
+  assert.match(buildJs, /__SUPABASE_ANON_KEY__/);
+  assert.match(buildJs, /__SUPABASE_URL__/);
+  assert.match(buildJs, /__AUTH_REQUIRED__/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v31["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v32["']/);
+  assert.match(swJs, /['"]\.\/auth-core\.js['"]/);
   assert.match(swJs, /['"]\.\/nutrition-core\.js['"]/);
   assert.match(swJs, /['"]\.\/barcode-scanner\.js['"]/);
 
   const indexHtml = readFile("index.html");
-  assert.match(indexHtml, /href=["']styles\.css\?v=13["']/i);
+  assert.match(indexHtml, /href=["']styles\.css\?v=14["']/i);
+  const authIdx = indexHtml.search(/<script\s+[^>]*src=["']auth-core\.js["'][^>]*>/i);
   const coreIdx = indexHtml.search(/<script\s+[^>]*src=["']nutrition-core\.js["'][^>]*>/i);
   const barcodeIdx = indexHtml.search(/<script\s+[^>]*src=["']barcode-scanner\.js["'][^>]*>/i);
   const scriptIdx = indexHtml.search(/<script\s+[^>]*src=["']script\.js["'][^>]*>/i);
+  assert.ok(authIdx !== -1, "Expected index.html to load auth-core.js");
   assert.ok(coreIdx !== -1, "Expected index.html to load nutrition-core.js");
   assert.ok(barcodeIdx !== -1, "Expected index.html to load barcode-scanner.js");
   assert.ok(scriptIdx !== -1, "Expected index.html to load script.js");
-  assert.ok(coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected nutrition-core.js -> barcode-scanner.js -> script.js order");
+  assert.ok(authIdx < scriptIdx && coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected auth-core.js, nutrition-core.js, and barcode-scanner.js before script.js");
 });
 
 test("index.html renders flat precision nutrition view and food scanner modal without emojis or gradients", () => {
@@ -200,4 +207,88 @@ test("iOS and Android manifests declare camera usage permission", () => {
 
   const androidManifest = readFile("android/app/src/main/AndroidManifest.xml");
   assert.match(androidManifest, /android\.permission\.CAMERA/);
+});
+
+test("index.html renders flat-precision auth screen, Spanish privacy policy modal, and account settings modal without emojis or gradients", () => {
+  const indexHtml = readFile("index.html");
+  const sidebar = extractElementById(indexHtml, "sidebar");
+  assert.match(sidebar, /openAccountSettingsModal\(\)/, "Expected sidebar trigger for openAccountSettingsModal()");
+
+  const gatekeeper = extractElementById(indexHtml, "who-trains-gatekeeper");
+  assert.match(gatekeeper, /openAuthScreen\(\)/, "Expected Mi cuenta / openAuthScreen() trigger on #who-trains-gatekeeper");
+
+  const authScreen = extractElementById(indexHtml, "auth-screen");
+  assert.ok(authScreen.length > 0, "Expected #auth-screen in index.html");
+  assert.match(authScreen, /id=["']auth-login-email["']/);
+  assert.match(authScreen, /id=["']auth-login-password["']/);
+  assert.match(authScreen, /submitAuthLogin\(\)/);
+  assert.match(authScreen, /id=["']auth-register-name["']/);
+  assert.match(authScreen, /id=["']auth-register-email["']/);
+  assert.match(authScreen, /id=["']auth-register-password["']/);
+  assert.match(authScreen, /id=["']auth-register-invite["']/);
+  assert.match(authScreen, /submitInviteRegister\(\)/);
+  assert.match(authScreen, /openPrivacyPolicyModal\(\)/);
+  assert.match(authScreen, /Política de Privacidad/);
+
+  const privacyModal = extractElementById(indexHtml, "privacy-policy-modal");
+  assert.ok(privacyModal.length > 0, "Expected #privacy-policy-modal in index.html");
+  assert.match(privacyModal, /cámara/i);
+  assert.match(privacyModal, /entrenamiento|nutrici[oó]n/i);
+  assert.match(privacyModal, /eliminar|eliminaci[oó]n/i);
+
+  const accountModal = extractElementById(indexHtml, "account-settings-modal");
+  assert.ok(accountModal.length > 0, "Expected #account-settings-modal in index.html");
+  assert.match(accountModal, /Oscuro/);
+  assert.match(accountModal, /Claro/);
+  assert.match(accountModal, /id=["']account-accent-swatches["']/);
+  assert.match(accountModal, /#5F7A61/i);
+  assert.match(accountModal, /logoutAccount\(\)/);
+  assert.match(accountModal, /confirmDeleteAccount\(\)/);
+
+  const viewNutrition = extractElementById(indexHtml, "view-nutrition");
+  const scannerModal = extractElementById(indexHtml, "food-scanner-modal");
+  const cleanSurfaces = `${authScreen}\n${privacyModal}\n${accountModal}\n${viewNutrition}\n${scannerModal}`;
+  assert.equal(/\p{Extended_Pictographic}/u.test(cleanSurfaces), false, "Auth, privacy, account, and nutrition UI markup must contain zero emojis");
+  assert.equal(/bg-gradient/i.test(cleanSurfaces), false, "Auth, privacy, account, and nutrition UI markup must contain zero bg-gradient classes");
+});
+
+test("script.js wires AuthCore, invite registration, account deletion, bearer headers on /api/* calls, and storage sanitization", () => {
+  const scriptJs = readFile("script.js");
+  assert.match(scriptJs, /AuthCore/);
+  assert.match(scriptJs, /\/api\/auth\/register-invite/);
+  assert.match(scriptJs, /\/api\/auth\/account/);
+  assert.match(scriptJs, /getAuthBearerHeaders/);
+  assert.match(scriptJs, /getApiAuthHeaders/);
+  assert.match(scriptJs, /Authorization/);
+  assert.match(scriptJs, /sanitizeSensitiveLocalStorageKeys/);
+  assert.match(scriptJs, /applyUserThemePreferences/);
+  assert.match(scriptJs, /clearLocalAccountState/);
+});
+
+test("build.js and script.js do not expose service_role JWTs or SUPABASE_SERVICE_ROLE_KEY client fallback", () => {
+  const buildJs = readFile("build.js");
+  const scriptJs = readFile("script.js");
+
+  for (const [label, src] of [["build.js", buildJs], ["script.js", scriptJs]]) {
+    assert.equal(/SUPABASE_SERVICE_ROLE_KEY/.test(src), false, `${label} must not reference SUPABASE_SERVICE_ROLE_KEY`);
+    assert.equal(/"role"\s*:\s*"service_role"/.test(src), false, `${label} must not contain raw service_role claim`);
+
+    const jwtMatches = src.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g) || [];
+    for (const jwt of jwtMatches) {
+      const payloadSegment = jwt.split(".")[1] || "";
+      const decoded = Buffer.from(payloadSegment, "base64url").toString("utf8");
+      assert.equal(/"role"\s*:\s*"service_role"/.test(decoded), false, `${label} must not embed a service_role JWT`);
+    }
+  }
+
+  assert.equal(/SUPABASE_DEFAULT_KEY/.test(scriptJs), false, "script.js must not define hardcoded SUPABASE_DEFAULT_KEY");
+});
+
+test("migration locks public.profiles privileged columns and ensures ON DELETE CASCADE on routine child tables", () => {
+  const migrationSql = readFile("supabase/migrations/20261214_multiusuario_auth_rls.sql");
+  assert.match(migrationSql, /CREATE OR REPLACE FUNCTION public\.protect_profile_privileged_columns\s*\(\)/);
+  assert.match(migrationSql, /BEFORE INSERT OR UPDATE ON public\.profiles/);
+  assert.match(migrationSql, /REVOKE UPDATE \(role,\s*status\) ON public\.profiles FROM authenticated,\s*anon/);
+  assert.match(migrationSql, /routine_days[\s\S]*ON DELETE CASCADE/);
+  assert.match(migrationSql, /routine_exercises[\s\S]*ON DELETE CASCADE/);
 });

@@ -1,23 +1,14 @@
 import nutritionCore from "../../nutrition-core.js";
+import { resolveCorsHeaders, jsonResponse as authJsonResponse, verifyRequestAuth } from "./_auth.js";
+
+const CORS_METHODS = "GET, OPTIONS";
 
 const FETCH_TIMEOUT_MS = 10000;
 const BARCODE_RE = /^\d{8,14}$/;
 const OPEN_FOOD_FACTS_USER_AGENT = "VigorGym/1.0 (https://vigorgym.pages.dev)";
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-};
-
-function jsonResponse(status, body) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      ...CORS_HEADERS,
-    },
-  });
+function jsonResponse(status, body, request) {
+  return authJsonResponse(status, body, request, CORS_METHODS);
 }
 
 function extractBarcode(request) {
@@ -136,15 +127,24 @@ function mapNormalizerResult(normalized) {
 /**
  * Create a Cloudflare Pages Function request handler for GET /api/barcode-food.
  */
-export function createPagesBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
-  return async function handleGet(request) {
+export function createPagesBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs = FETCH_TIMEOUT_MS, authImpl } = {}) {
+  return async function handleGet(request, env = {}) {
     const method = (request.method || "GET").toUpperCase();
     if (method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: resolveCorsHeaders(request, CORS_METHODS) });
     }
 
     if (method !== "GET") {
-      return jsonResponse(405, { error: "Método no permitido" });
+      return jsonResponse(405, { error: "Método no permitido" }, request);
+    }
+
+    const resolvedFetch = fetchImpl || globalThis.fetch;
+    const auth = await (authImpl || verifyRequestAuth)(request, {
+      env,
+      fetchImpl: resolvedFetch,
+    });
+    if (!auth.ok) {
+      return jsonResponse(auth.status, { errorCode: auth.errorCode, error: auth.error }, request);
     }
 
     const code = extractBarcode(request);
@@ -152,12 +152,11 @@ export function createPagesBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs
       return jsonResponse(400, {
         error: "Código de barras inválido. Debe tener entre 8 y 14 dígitos.",
         errorCode: "INVALID_BARCODE",
-      });
+      }, request);
     }
 
-    const resolvedFetch = fetchImpl || globalThis.fetch;
     if (typeof resolvedFetch !== "function") {
-      return jsonResponse(500, { error: "Fetch API no disponible" });
+      return jsonResponse(500, { error: "Fetch API no disponible" }, request);
     }
 
     const resolvedNormalizer = normalizer || nutritionCore.normalizeOpenFoodFactsProduct;
@@ -165,7 +164,7 @@ export function createPagesBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs
       return jsonResponse(500, {
         error: "Normalizador de producto no disponible.",
         errorCode: "UPSTREAM_ERROR",
-      });
+      }, request);
     }
 
     const upstream = await fetchOpenFoodFactsProduct({
@@ -178,25 +177,25 @@ export function createPagesBarcodeFoodHandler({ fetchImpl, normalizer, timeoutMs
       return jsonResponse(upstream.status, {
         error: upstream.error,
         errorCode: upstream.errorCode,
-      });
+      }, request);
     }
 
     const normalized = resolvedNormalizer(upstream.payload, code);
     const mapped = mapNormalizerResult(normalized);
-    return jsonResponse(mapped.status, mapped.body);
+    return jsonResponse(mapped.status, mapped.body, request);
   };
 }
 
 const defaultGetHandler = createPagesBarcodeFoodHandler();
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: resolveCorsHeaders(context?.request, CORS_METHODS) });
 }
 
 export async function onRequestGet(context) {
-  return defaultGetHandler(context.request);
+  return defaultGetHandler(context.request, context.env || {});
 }
 
-export async function onRequest() {
-  return jsonResponse(405, { error: "Método no permitido" });
+export async function onRequest(context) {
+  return jsonResponse(405, { error: "Método no permitido" }, context?.request);
 }

@@ -619,22 +619,29 @@ function getExerciseImage(exercise) {
   return (exercise && exercise.image) ? exercise.image : "./assets/exercises/squat.jpg";
 }
 
+function getDefaultBaseRoutineId() {
+  const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  const uid = session && session.user && session.user.id ? String(session.user.id).trim() : "";
+  return uid ? `routine-${uid}` : "routine-1";
+}
+
 function initializeRoutines() {
   migrateLegacyData();
-  
+
+  const defaultRoutineId = getDefaultBaseRoutineId();
   const storedList = localStorage.getItem("gymRoutinesList");
   const storedActiveId = localStorage.getItem("gymActiveRoutineId");
   
   if (storedList) {
     routinesList = JSON.parse(storedList).map(r => ({
       ...r,
-      isBase: r.isBase || r.id === "routine-1",
+      isBase: r.isBase || r.id === "routine-1" || r.id === defaultRoutineId,
     }));
   } else {
     // Initializer
     routinesList = [
       {
-        id: "routine-1",
+        id: defaultRoutineId,
         name: "Rutina Base",
         data: DEFAULT_ROUTINE,
         isBase: true,
@@ -646,7 +653,7 @@ function initializeRoutines() {
   if (storedActiveId) {
     activeRoutineId = storedActiveId;
   } else {
-    activeRoutineId = "routine-1";
+    activeRoutineId = (routinesList[0] && routinesList[0].id) || defaultRoutineId;
     localStorage.setItem("gymActiveRoutineId", activeRoutineId);
   }
   
@@ -659,22 +666,49 @@ const PRIMARY_FACU_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c1085";
 const PRIMARY_ALMA_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c108a";
 
 const SUPABASE_DEFAULT_URL = "https://gyocrhodtttlmgkszpeh.supabase.co";
-const SUPABASE_DEFAULT_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd5b2NyaG9kdHR0bG1na3N6cGVoIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3OTQ0MjM2NCwiZXhwIjoyMDk1MDE4MzY0fQ.qaZskkRDSlc_rVDMM2donaCA840D9SpVgCBVMBcGNCk";
 
 function getSupabaseConfig() {
   const url = (window.__SUPABASE_URL__ || localStorage.getItem("gymSupabaseUrl") || SUPABASE_DEFAULT_URL).replace(/\/+$/, "");
-  const key = window.__SUPABASE_KEY__ || localStorage.getItem("gymSupabaseKey") || SUPABASE_DEFAULT_KEY;
+  const key = window.__SUPABASE_ANON_KEY__ || window.__SUPABASE_KEY__ || localStorage.getItem("gymSupabaseKey") || "";
   return { url, key };
 }
 
 async function directSupabaseFetch(path, options = {}) {
   const { url, key } = getSupabaseConfig();
+  let session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  const core = typeof getAuthCoreApi === "function" ? getAuthCoreApi() : null;
+
+  if (session) {
+    const isExpired = core && typeof core.isSessionExpired === "function"
+      ? core.isSessionExpired(session)
+      : !session.access_token;
+    if (isExpired) {
+      session = null;
+      if (typeof authSession !== "undefined") authSession = null;
+      if (typeof authUser !== "undefined") authUser = null;
+      if (typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
+        try {
+          localStorage.removeItem("vigor_auth_session");
+        } catch (_) {}
+      }
+    }
+  }
+
+  const authHeaders = typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {};
+  const sessionBearer = authHeaders.Authorization || (session && session.access_token ? `Bearer ${String(session.access_token).trim()}` : "");
+
+  if (typeof window !== "undefined" && window.__AUTH_REQUIRED__ === true && !sessionBearer) {
+    throw new Error("Sesión requerida o expirada.");
+  }
+
   if (!url || !key) return null;
+
+  const bearerHeader = sessionBearer || `Bearer ${key}`;
   const response = await fetch(`${url}/rest/v1/${path}`, {
     ...options,
     headers: {
       apikey: key,
-      Authorization: `Bearer ${key}`,
+      Authorization: bearerHeader,
       "Content-Type": "application/json",
       ...(options.headers || {}),
     },
@@ -690,6 +724,10 @@ async function directSupabaseFetch(path, options = {}) {
 }
 
 function getCloudUserId() {
+  const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  if (session && session.user && session.user.id) {
+    return String(session.user.id);
+  }
   let userId = localStorage.getItem("gymCloudUserId");
   if (!userId || userId.startsWith("gym-user-") || userId === "test-user-id") {
     userId = PRIMARY_FACU_ID;
@@ -766,7 +804,19 @@ const cloudAdapter = {
         : null;
 
       if (endpoint) {
-        const response = await fetch(endpoint, { method: "GET" });
+        const response = await fetch(endpoint, {
+          method: "GET",
+          headers: {
+            ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+          },
+        });
+        if (response.status === 401) {
+          const errPayload = await response.json().catch(() => ({}));
+          if (errPayload && errPayload.errorCode === "AUTH_REQUIRED" && typeof openAuthScreen === "function") {
+            openAuthScreen({ forceRequired: true });
+          }
+          return null;
+        }
         if (response.ok) return await response.json();
       }
     } catch (e) {
@@ -886,7 +936,10 @@ const cloudAdapter = {
       if (endpoint) {
         const response = await fetch(endpoint, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+          },
           body: JSON.stringify({ action: "save", payload }),
         });
         return response.ok;
@@ -904,16 +957,30 @@ async function fetchCloudState() {
 }
 
 function buildCloudPayload() {
-  const profile = [
-    {
-      id: getCloudUserId(),
-      display_name: "Facu",
-    },
-    {
-      id: getAlmaUserId(),
-      display_name: "Alma",
-    }
-  ];
+  const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  const authedUid = session && session.user && session.user.id ? String(session.user.id) : null;
+  const activeAccent = currentAccentColor || localStorage.getItem("vigor_accent_color") || "#10b981";
+  const activeTheme = currentTheme === "light" ? "light" : "dark";
+
+  const profile = authedUid
+    ? [
+        {
+          id: authedUid,
+          display_name: authProfile?.display_name || session.user?.user_metadata?.display_name || localStorage.getItem("gymUserDisplayName") || "Atleta",
+          theme_mode: activeTheme,
+          accent_color: activeAccent,
+        },
+      ]
+    : [
+        {
+          id: getCloudUserId(),
+          display_name: "Facu",
+        },
+        {
+          id: getAlmaUserId(),
+          display_name: "Alma",
+        },
+      ];
 
   const routines = (routinesList || []).map((routine) => ({
     id: routine.id,
@@ -949,6 +1016,76 @@ function buildCloudPayload() {
 
   const facu = gamification.facu || {};
   const alma = gamification.alma || {};
+  const nutritionPayload = typeof buildNutritionCloudPayload === "function"
+    ? buildNutritionCloudPayload()
+    : { nutrition_goals: [], nutrition_meals: [] };
+
+  const scopedNutritionGoals = authedUid
+    ? (nutritionPayload.nutrition_goals || []).map((g) => ({ ...g, user_id: authedUid }))
+    : (nutritionPayload.nutrition_goals || []);
+  const scopedNutritionMeals = authedUid
+    ? (nutritionPayload.nutrition_meals || []).map((m) => ({ ...m, user_id: authedUid }))
+    : (nutritionPayload.nutrition_meals || []);
+
+  const gamificationRows = authedUid
+    ? [
+        {
+          user_id: authedUid,
+          points: facu.points || 0,
+          streak: facu.streak || 0,
+          freezes: facu.freezes || 0,
+          frozen_days: facu.frozenDays || [],
+          achievements: facu.achievements || [],
+          last_reset: facu.lastReset || 0,
+          last_rescue_prompt_date: facu.lastRescuePromptDate || null,
+        },
+      ]
+    : [
+        {
+          user_id: getCloudUserId(),
+          points: facu.points || 0,
+          streak: facu.streak || 0,
+          freezes: facu.freezes || 0,
+          frozen_days: facu.frozenDays || [],
+          achievements: facu.achievements || [],
+          last_reset: facu.lastReset || 0,
+          last_rescue_prompt_date: facu.lastRescuePromptDate || null,
+        },
+        {
+          user_id: getAlmaUserId(),
+          points: alma.points || 0,
+          streak: alma.streak || 0,
+          freezes: alma.freezes || 0,
+          frozen_days: alma.frozenDays || [],
+          achievements: alma.achievements || [],
+          last_reset: alma.lastReset || 0,
+          last_rescue_prompt_date: alma.lastRescuePromptDate || null,
+        },
+      ];
+
+  const waterRows = authedUid
+    ? [
+        {
+          user_id: authedUid,
+          current_water_ml: waterState.facu || 0,
+          goal_ml: waterState.facuGoal || 2500,
+          last_updated_date: waterState.date || new Date().toDateString(),
+        },
+      ]
+    : [
+        {
+          user_id: getCloudUserId(),
+          current_water_ml: waterState.facu || 0,
+          goal_ml: waterState.facuGoal || 2500,
+          last_updated_date: waterState.date || new Date().toDateString(),
+        },
+        {
+          user_id: getAlmaUserId(),
+          current_water_ml: waterState.alma || 0,
+          goal_ml: waterState.almaGoal || 2500,
+          last_updated_date: waterState.date || new Date().toDateString(),
+        },
+      ];
 
   return {
     profile,
@@ -956,45 +1093,10 @@ function buildCloudPayload() {
     routine_days,
     routine_exercises,
     training_history,
-    gamification: [
-      {
-        user_id: getCloudUserId(),
-        points: facu.points || 0,
-        streak: facu.streak || 0,
-        freezes: facu.freezes || 0,
-        frozen_days: facu.frozenDays || [],
-        achievements: facu.achievements || [],
-        last_reset: facu.lastReset || 0,
-        last_rescue_prompt_date: facu.lastRescuePromptDate || null,
-      },
-      {
-        user_id: getAlmaUserId(),
-        points: alma.points || 0,
-        streak: alma.streak || 0,
-        freezes: alma.freezes || 0,
-        frozen_days: alma.frozenDays || [],
-        achievements: alma.achievements || [],
-        last_reset: alma.lastReset || 0,
-        last_rescue_prompt_date: alma.lastRescuePromptDate || null,
-      }
-    ],
-    water_state: [
-      {
-        user_id: getCloudUserId(),
-        current_water_ml: waterState.facu || 0,
-        goal_ml: waterState.facuGoal || 2500,
-        last_updated_date: waterState.date || new Date().toDateString(),
-      },
-      {
-        user_id: getAlmaUserId(),
-        current_water_ml: waterState.alma || 0,
-        goal_ml: waterState.almaGoal || 2500,
-        last_updated_date: waterState.date || new Date().toDateString(),
-      }
-    ],
-    ...(typeof buildNutritionCloudPayload === "function"
-      ? buildNutritionCloudPayload()
-      : { nutrition_goals: [], nutrition_meals: [] }),
+    gamification: gamificationRows,
+    water_state: waterRows,
+    nutrition_goals: scopedNutritionGoals,
+    nutrition_meals: scopedNutritionMeals,
   };
 }
 
@@ -1387,12 +1489,32 @@ function updateDOMInPlace() {
 function applyCloudState(state, triggerTimers = false) {
   if (!state) return false;
 
-  const facuProfile = (state.profiles || []).find(p => p.id === PRIMARY_FACU_ID || p.display_name === "Facu") || state.profiles?.[0];
-  if (facuProfile?.id) {
-    localStorage.setItem("gymCloudUserId", facuProfile.id);
+  const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  const authedUid = session && session.user && session.user.id ? String(session.user.id) : null;
+  const matchedProfile = authedUid
+    ? (state.profiles || []).find(p => p.id === authedUid) || state.profiles?.[0]
+    : (state.profiles || []).find(p => p.id === PRIMARY_FACU_ID || p.display_name === "Facu") || state.profiles?.[0];
+  if (matchedProfile?.id) {
+    localStorage.setItem("gymCloudUserId", matchedProfile.id);
   }
-  if (facuProfile?.display_name) {
-    localStorage.setItem("gymUserDisplayName", facuProfile.display_name);
+  if (matchedProfile?.display_name) {
+    localStorage.setItem("gymUserDisplayName", matchedProfile.display_name);
+  }
+  if (authedUid && matchedProfile && typeof getAuthCoreApi === "function") {
+    const core = getAuthCoreApi();
+    authProfile = core ? core.normalizeUserProfile(matchedProfile) : matchedProfile;
+    try {
+      localStorage.setItem("vigor_user_profile", JSON.stringify(authProfile));
+    } catch (_) {}
+    if (typeof applyUserThemePreferences === "function" && (matchedProfile.theme_mode || matchedProfile.accent_color)) {
+      applyUserThemePreferences(
+        {
+          theme_mode: matchedProfile.theme_mode || currentTheme,
+          accent_color: matchedProfile.accent_color || currentAccentColor || "#10b981",
+        },
+        { persist: true, customAccent: Boolean(matchedProfile.accent_color) },
+      );
+    }
   }
 
   if (Array.isArray(state.routines) && state.routines.length) {
@@ -1540,13 +1662,13 @@ function applyCloudState(state, triggerTimers = false) {
   if (Array.isArray(state.gamification) && state.gamification.length) {
     const facuId = getCloudUserId();
     const almaId = getAlmaUserId();
+    const isLegacyAlmaId = (uid) => uid === "alma" || uid === PRIMARY_ALMA_ID;
     
-    // Match exact user_id or pick primary record with highest points / achievements
+    // Match exact user_id or pick primary non-alma record with highest points
     const facuG = state.gamification.find((r) => r.user_id === facuId || r.user_id === PRIMARY_FACU_ID) ||
-                  state.gamification.filter(r => r.user_id && !r.user_id.endsWith("a")).sort((a,b) => (b.points||0) - (a.points||0))[0];
+                  state.gamification.filter((r) => r.user_id && !isLegacyAlmaId(r.user_id) && r.user_id !== almaId).sort((a, b) => (b.points || 0) - (a.points || 0))[0];
 
-    const almaG = state.gamification.find((r) => r.user_id === almaId || r.user_id === PRIMARY_ALMA_ID) ||
-                  state.gamification.filter(r => r.user_id && r.user_id.endsWith("a")).sort((a,b) => (b.points||0) - (a.points||0))[0];
+    const almaG = state.gamification.find((r) => r.user_id === almaId || isLegacyAlmaId(r.user_id));
 
     if (facuG) {
       gamification.facu = {
@@ -1579,10 +1701,11 @@ function applyCloudState(state, triggerTimers = false) {
   if (Array.isArray(state.water_state) && state.water_state.length) {
     const facuId = getCloudUserId();
     const almaId = getAlmaUserId();
+    const isLegacyAlmaId = (uid) => uid === "alma" || uid === PRIMARY_ALMA_ID;
     const todayStr = new Date().toDateString();
     
     const facuW = state.water_state.find((r) => r.user_id === facuId || r.user_id === PRIMARY_FACU_ID) ||
-                  state.water_state.find(r => !r.user_id.endsWith("a"));
+                  state.water_state.find((r) => r.user_id && !isLegacyAlmaId(r.user_id) && r.user_id !== almaId);
     if (facuW) {
       if (facuW.last_updated_date === todayStr) {
         waterState.facu = Math.max(waterState.facu || 0, Number(facuW.current_water_ml) || 0);
@@ -1591,8 +1714,7 @@ function applyCloudState(state, triggerTimers = false) {
       waterState.date = todayStr;
     }
     
-    const almaW = state.water_state.find((r) => r.user_id === almaId || r.user_id === PRIMARY_ALMA_ID) ||
-                  state.water_state.find(r => r.user_id.endsWith("a"));
+    const almaW = state.water_state.find((r) => r.user_id === almaId || isLegacyAlmaId(r.user_id));
     if (almaW) {
       if (almaW.last_updated_date === todayStr) {
         waterState.alma = Math.max(waterState.alma || 0, Number(almaW.current_water_ml) || 0);
@@ -1852,7 +1974,10 @@ async function seedCloudIfEmpty() {
 
   const res = await fetch("./api/state", {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+    },
     body: JSON.stringify({ payload: buildCloudPayload() }),
   });
   if (!res.ok) {
@@ -1906,7 +2031,12 @@ async function refreshCloudStatus() {
   const status = document.getElementById("cloud-sync-status");
   if (!status) return null;
   try {
-    const test = await fetch(cloudAdapter.stateEndpoint(), { method: "GET" });
+    const test = await fetch(cloudAdapter.stateEndpoint(), {
+      method: "GET",
+      headers: {
+        ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+      },
+    });
     if (test.ok) {
       const data = await test.json();
       status.textContent = data.error
@@ -2042,11 +2172,31 @@ function scheduleCloudSync(delay = 1500) {
 
 function toggleTheme() {
   currentTheme = currentTheme === "dark" ? "light" : "dark";
-  applyTheme();
-  localStorage.setItem("gymTheme", currentTheme);
+  const hasCustomAccent = Boolean(currentAccentColor || localStorage.getItem("vigor_accent_color"));
+  if (typeof applyUserThemePreferences === "function") {
+    applyUserThemePreferences(
+      { theme_mode: currentTheme, accent_color: currentAccentColor || localStorage.getItem("vigor_accent_color") || "#10b981" },
+      { persist: true, customAccent: hasCustomAccent },
+    );
+  } else {
+    applyTheme();
+    localStorage.setItem("gymTheme", currentTheme);
+  }
+  if (typeof syncProfileThemeToCloud === "function") {
+    syncProfileThemeToCloud(currentTheme, currentAccentColor || "#10b981");
+  }
 }
 
 function applyTheme() {
+  const storedAccent = currentAccentColor || localStorage.getItem("vigor_accent_color") || "";
+  if (typeof applyUserThemePreferences === "function") {
+    applyUserThemePreferences(
+      { theme_mode: currentTheme, accent_color: storedAccent || "#10b981" },
+      { persist: false, customAccent: Boolean(storedAccent) },
+    );
+    return;
+  }
+
   const body = document.body;
   const html = document.documentElement; // Tailwind looks here by default
   const icon = document.getElementById("theme-icon");
@@ -6332,7 +6482,7 @@ function renderContent(skipAnimations = false) {
                       
                       <!-- Reps Input -->
                       <div class="flex items-center">
-                          <input type="number" value="${repsFacu}" placeholder="${targetRepsPlaceholder}" data-set-key="${setKey}" data-user="facu"
+                          <input type="number" value="${escapeHTML(repsFacu)}" placeholder="${escapeHTML(targetRepsPlaceholder)}" data-set-key="${setKey}" data-user="facu"
                               class="reps-input w-12 bg-transparent appearance-none border-none shadow-none font-bold text-white text-lg text-center outline-none p-0 placeholder:text-slate-700 m-0" onclick="event.stopPropagation()">
                           <span class="text-slate-500 text-sm font-medium mr-1 hidden sm:inline">reps</span>
                       </div>
@@ -6341,12 +6491,12 @@ function renderContent(skipAnimations = false) {
                       
                       <!-- Weight Input -->
                       <div class="flex items-center">
-                          <input type="number" value="${weightFacu}" placeholder="0" data-set-key="${setKey}" data-user="facu"
+                          <input type="number" value="${escapeHTML(weightFacu)}" placeholder="0" data-set-key="${setKey}" data-user="facu"
                               class="weight-input w-14 bg-transparent appearance-none border-none shadow-none font-bold text-white text-lg text-center outline-none p-0 placeholder:text-slate-700 m-0" onclick="event.stopPropagation()">
                           <span class="text-slate-500 text-sm font-medium">kg</span>
                       </div>
                   </div>
-                  <button data-set-key="${setKey}" data-user="facu" data-exercise-name="${exercise.name}" data-rest-time="${restTime}"
+                  <button data-set-key="${setKey}" data-user="facu" data-exercise-name="${escapeHTML(exercise.name)}" data-rest-time="${restTime}"
                       class="set-btn shrink-0 w-12 h-10 rounded-lg flex items-center justify-center transition-all ${setData.facu ? 'bg-[var(--accent-facu)] text-black' : 'bg-slate-800 text-slate-500 hover:text-white'}">
                       <i data-lucide="check" class="w-5 h-5"></i>
                   </button>
@@ -6360,7 +6510,7 @@ function renderContent(skipAnimations = false) {
                       
                       <!-- Reps Input -->
                       <div class="flex items-center">
-                          <input type="number" value="${repsAlma}" placeholder="${targetRepsPlaceholder}" data-set-key="${setKey}" data-user="alma"
+                          <input type="number" value="${escapeHTML(repsAlma)}" placeholder="${escapeHTML(targetRepsPlaceholder)}" data-set-key="${setKey}" data-user="alma"
                               class="reps-input w-12 bg-transparent appearance-none border-none shadow-none font-bold text-white text-lg text-center outline-none p-0 placeholder:text-slate-700 m-0" onclick="event.stopPropagation()">
                           <span class="text-slate-500 text-sm font-medium mr-1 hidden sm:inline">reps</span>
                       </div>
@@ -6369,12 +6519,12 @@ function renderContent(skipAnimations = false) {
                       
                       <!-- Weight Input -->
                       <div class="flex items-center">
-                          <input type="number" value="${weightAlma}" placeholder="0" data-set-key="${setKey}" data-user="alma"
+                          <input type="number" value="${escapeHTML(weightAlma)}" placeholder="0" data-set-key="${setKey}" data-user="alma"
                               class="weight-input w-14 bg-transparent appearance-none border-none shadow-none font-bold text-white text-lg text-center outline-none p-0 placeholder:text-slate-700 m-0" onclick="event.stopPropagation()">
                           <span class="text-slate-500 text-sm font-medium">kg</span>
                       </div>
                   </div>
-                  <button data-set-key="${setKey}" data-user="alma" data-exercise-name="${exercise.name}" data-rest-time="${restTime}"
+                  <button data-set-key="${setKey}" data-user="alma" data-exercise-name="${escapeHTML(exercise.name)}" data-rest-time="${restTime}"
                       class="set-btn shrink-0 w-12 h-10 rounded-lg flex items-center justify-center transition-all ${setData.alma ? 'bg-[var(--accent-alma)] text-white' : 'bg-slate-800 text-slate-500 hover:text-white'}">
                       <i data-lucide="check" class="w-5 h-5"></i>
                   </button>
@@ -6386,25 +6536,33 @@ function renderContent(skipAnimations = false) {
     }
     setRowsHTML += `</div>`;
 
+    const safeExerciseName = escapeHTML(exercise.name);
+    const safeExerciseImg = escapeHTML(getExerciseImage(exercise));
+    const safePrimaryMuscles = escapeHTML(Array.isArray(exercise.muscles?.primary) ? exercise.muscles.primary.join(", ") : "");
+    const safeExerciseReps = escapeHTML(exercise.reps);
+    const safeExerciseNotes = exercise.notes
+      ? escapeHTML(String(exercise.notes).replace(/Descanso:.*?(min|seg)\.?/gi, "").trim())
+      : "";
+
     // Assemble Card HTML
     card.innerHTML = `
         <!-- Header -->
         <div class="px-4 py-4 flex items-center gap-4">
             <!-- Thumbnail (Image) -->
-            <div class="w-20 h-20 bg-black rounded-xl flex items-center justify-center shrink-0 overflow-hidden relative cursor-pointer border border-slate-800" data-img="${getExerciseImage(exercise)}" data-title="${exercise.name.replace(/"/g, "&quot;")}" onclick="event.stopPropagation(); openImageModal(this.dataset.img, this.dataset.title)">
-                <img src="${getExerciseImage(exercise)}" alt="${exercise.name}" class="w-full h-full object-cover grayscale opacity-80 transition-opacity duration-300 hover:opacity-100" onerror="this.onerror=null; this.src='./assets/exercises/squat.jpg';" />
+            <div class="w-20 h-20 bg-black rounded-xl flex items-center justify-center shrink-0 overflow-hidden relative cursor-pointer border border-slate-800" data-img="${safeExerciseImg}" data-title="${safeExerciseName}" onclick="event.stopPropagation(); openImageModal(this.dataset.img, this.dataset.title)">
+                <img src="${safeExerciseImg}" alt="${safeExerciseName}" class="w-full h-full object-cover grayscale opacity-80 transition-opacity duration-300 hover:opacity-100" onerror="this.onerror=null; this.src='./assets/exercises/squat.jpg';" />
             </div>
             
             <!-- Title & Info -->
             <div class="flex-1 flex flex-col justify-center min-w-0">
                 <div class="flex justify-between items-start gap-2">
-                    <h3 class="font-bold text-[22px] text-white leading-tight tracking-tight truncate">${exercise.name}</h3>
-                    <button onclick="event.stopPropagation(); showExerciseHistory('${exercise.name}')" class="text-slate-400 hover:text-white shrink-0 mt-1">
+                    <h3 class="font-bold text-[22px] text-white leading-tight tracking-tight truncate">${safeExerciseName}</h3>
+                    <button data-exercise-name="${safeExerciseName}" onclick="event.stopPropagation(); showExerciseHistory(this.dataset.exerciseName)" class="text-slate-400 hover:text-white shrink-0 mt-1">
                         <i data-lucide="info" class="w-5 h-5"></i>
                     </button>
                 </div>
                 <p class="text-[13px] text-slate-400 mt-1.5 truncate">
-                    ${exercise.muscles.primary.join(", ")}
+                    ${safePrimaryMuscles}
                 </p>
             </div>
         </div>
@@ -6413,7 +6571,7 @@ function renderContent(skipAnimations = false) {
         <div class="px-4 mb-4 mt-2">
              <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-300 flex gap-2 items-center">
                  <i data-lucide="target" class="w-4 h-4 text-emerald-500 shrink-0"></i>
-                 <span class="font-medium">Objetivo: <span class="text-white">${numSets} series de ${exercise.reps} reps</span></span>
+                 <span class="font-medium">Objetivo: <span class="text-white">${numSets} series de ${safeExerciseReps} reps</span></span>
              </div>
         </div>
         
@@ -6437,7 +6595,7 @@ function renderContent(skipAnimations = false) {
         <div class="px-4 mb-4">
              <div class="p-3 rounded-xl bg-slate-900 border border-amber-500/20 text-xs text-amber-200/90 flex gap-2 items-start">
                  <i data-lucide="lightbulb" class="w-4 h-4 text-amber-500 shrink-0 mt-0.5"></i>
-                 ${exercise.notes.replace(/Descanso:.*?(min|seg)\.?/gi, "").trim()}
+                 ${safeExerciseNotes}
              </div>
         </div>
         ` : ''}
@@ -6692,8 +6850,15 @@ function openImageModal(imgSrc, title = "Vista Previa") {
 
   if (titleEl) titleEl.textContent = title || "Vista Previa";
 
+  const rawSrc = String(imgSrc || "").trim();
+  const isSafeImageUrl =
+    /^(\.\/|\/|https?:\/\/|data:image\/(?:png|jpeg|jpg|webp|gif);base64,)/i.test(rawSrc) &&
+    !/[\r\n]/.test(rawSrc);
+  const safeImgSrc = escapeHTML(isSafeImageUrl ? rawSrc : "./assets/exercises/squat.jpg");
+  const safeTitle = escapeHTML(title || "Ejercicio");
+
   // Inject full-size image with proper aspect ratio
-  container.innerHTML = `<img src="${imgSrc}" alt="${title || "Ejercicio"}" class="max-w-full max-h-[70vh] w-auto h-auto object-contain rounded-xl" />`;
+  container.innerHTML = `<img src="${safeImgSrc}" alt="${safeTitle}" class="max-w-full max-h-[70vh] w-auto h-auto object-contain rounded-xl" />`;
 
   // Show and animate in
   modal.classList.remove("hidden", "pointer-events-none");
@@ -7703,13 +7868,13 @@ function showExerciseHistory(exerciseName) {
         html += `
                 <div class="${borderClass} p-4 rounded-xl border flex items-center justify-between transition-all shadow-[2px_2px_0_#000]">
                     <div class="${dateColor} font-bold text-sm w-20 flex flex-col gap-0.5">
-                      <span>${item.date}</span>
+                      <span>${escapeHTML(item.date)}</span>
                       <span class="text-[9px] text-slate-500 font-mono">reps: ~${repsVal}</span>
                     </div>
                     <div class="flex-1 px-2 border-l border-slate-700 ml-2 grid grid-cols-2 gap-4">
                         <div class="flex flex-col">
                             <span class="text-[10px] text-blue-500 font-bold uppercase flex items-center gap-1">Facu ${facuPRBadge}</span>
-                            <span class="text-slate-200 font-mono text-sm">${item.facu || "-"}</span>
+                            <span class="text-slate-200 font-mono text-sm">${escapeHTML(item.facu || "-")}</span>
                             ${item.facu1RM ? `
                               <span class="text-[10px] text-slate-400 font-mono mt-0.5">Est. 1RM: <b>${item.facu1RM} kg</b></span>
                               <div class="pr-progress-track" title="${facuPRPercent}% de tu PR (${facuAllTimePR} kg)">
@@ -7719,7 +7884,7 @@ function showExerciseHistory(exerciseName) {
                         </div>
                         <div class="flex flex-col">
                             <span class="text-[10px] text-pink-500 font-bold uppercase flex items-center gap-1">Alma ${almaPRBadge}</span>
-                            <span class="text-slate-200 font-mono text-sm">${item.alma || "-"}</span>
+                            <span class="text-slate-200 font-mono text-sm">${escapeHTML(item.alma || "-")}</span>
                             ${item.alma1RM ? `
                               <span class="text-[10px] text-slate-400 font-mono mt-0.5">Est. 1RM: <b>${item.alma1RM} kg</b></span>
                               <div class="pr-progress-track" title="${almaPRPercent}% de tu PR (${almaAllTimePR} kg)">
@@ -8737,8 +8902,10 @@ function applyGeneratedRoutine(routineDataArray) {
       const newIndex = routinesList.filter(r => !r.isBase).length + 2;
       const lastUserMessage = [...chatMessages].reverse().find(m => m.role === "user")?.content || "";
       const routineFocus = getRoutineFocusName(lastUserMessage);
+      const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+      const uidPrefix = session && session.user && session.user.id ? String(session.user.id) : "local";
       const newRoutine = {
-        id: `routine-${Date.now()}`,
+        id: `routine-${uidPrefix}-${Date.now()}`,
         name: `Rutina ${newIndex} - ${routineFocus}`,
         data: routineDataArray,
         isBase: false,
@@ -10067,7 +10234,10 @@ function getNutritionCloudUserId(userKey) {
 }
 
 function resolveNutritionUserKey(userId) {
-  if (userId === "alma" || userId === getAlmaUserId() || userId === PRIMARY_ALMA_ID || String(userId || "").endsWith("a")) {
+  const uid = String(userId || "").trim();
+  const primaryAlma = typeof PRIMARY_ALMA_ID !== "undefined" ? PRIMARY_ALMA_ID : "197ab9a4-e3e6-40d3-8b61-55b3da6c108a";
+  const almaId = typeof getAlmaUserId === "function" ? getAlmaUserId() : primaryAlma;
+  if (uid === "alma" || uid === primaryAlma || (almaId && uid === almaId)) {
     return "alma";
   }
   return "facu";
@@ -11255,6 +11425,9 @@ async function lookupFoodBarcode(rawCode) {
   try {
     const response = await fetch(`${endpoint}?code=${encodeURIComponent(code)}`, {
       method: "GET",
+      headers: {
+        ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+      },
       signal: controller?.signal,
     });
     if (isFoodScannerRequestStale(opSeq, controller)) return;
@@ -11324,7 +11497,10 @@ async function analyzeFoodImage(dataUrl, userNote = "", captureMode = "plate") {
   try {
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+      },
       body: JSON.stringify({ mode, image: dataUrl, userNote }),
       signal: controller?.signal,
     });
@@ -11399,7 +11575,10 @@ async function analyzeFoodText(text) {
   try {
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+      },
       body: JSON.stringify({ mode: "text", text: cleanText }),
       signal: controller?.signal,
     });
@@ -11479,7 +11658,10 @@ async function analyzeFoodRefine(correction) {
   try {
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+      },
       body: JSON.stringify({
         mode: "refine",
         previousAnalysis,
@@ -12298,5 +12480,713 @@ window.saveReviewedMeal = saveReviewedMeal;
 
 onReady(() => {
   bindNutritionMealsListListener();
+});
+
+// ============================================================================
+// MULTI-USER AUTH, THEME PREFERENCES, ACCOUNT SETTINGS & PRIVACY POLICY
+// ============================================================================
+let authSession = null;
+let authUser = null;
+let authProfile = null;
+let currentAccentColor = (() => {
+  try {
+    return localStorage.getItem("vigor_accent_color") || "";
+  } catch (_) {
+    return "";
+  }
+})();
+
+function getAuthCoreApi() {
+  if (typeof AuthCore !== "undefined" && AuthCore) return AuthCore;
+  if (typeof window !== "undefined" && window.AuthCore) return window.AuthCore;
+  return null;
+}
+
+function getStoredAuthSession() {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem("vigor_auth_session") : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function getAuthBearerHeaders() {
+  const session = getStoredAuthSession();
+  const token = session && typeof session.access_token === "string" ? session.access_token.trim() : "";
+  if (!token) return {};
+
+  const core = getAuthCoreApi();
+  if (
+    session.expires_at !== undefined &&
+    session.expires_at !== null &&
+    core &&
+    typeof core.isSessionExpired === "function" &&
+    core.isSessionExpired(session)
+  ) {
+    return {};
+  }
+
+  if (core && typeof core.buildAuthHeaders === "function") {
+    return core.buildAuthHeaders(token);
+  }
+  if (/[\r\n]/.test(token)) return {};
+  return { Authorization: "Bearer " + token };
+}
+
+function getApiAuthHeaders() {
+  return getAuthBearerHeaders();
+}
+
+function applyUserThemePreferences(preferences, options = {}) {
+  const core = getAuthCoreApi();
+  const input = preferences && typeof preferences === "object" ? preferences : {};
+  const validated = core && typeof core.validateProfileTheme === "function"
+    ? core.validateProfileTheme(input)
+    : {
+        theme_mode: String(input.theme_mode || "").toLowerCase() === "light" ? "light" : "dark",
+        accent_color: typeof input.accent_color === "string" && input.accent_color.trim() ? input.accent_color.trim() : "#10b981",
+        preset: {
+          hex: typeof input.accent_color === "string" && input.accent_color.trim() ? input.accent_color.trim() : "#10b981",
+          hoverHex: "#059669",
+        },
+      };
+
+  const cssVars = core && typeof core.buildThemeCssVariables === "function"
+    ? core.buildThemeCssVariables(validated)
+    : {
+        "--accent-vigor": validated.preset.hex,
+        "--accent-vigor-hover": validated.preset.hoverHex || "#059669",
+      };
+
+  currentTheme = validated.theme_mode;
+  const useCustomAccent = options.customAccent !== false;
+  if (useCustomAccent) {
+    currentAccentColor = validated.accent_color;
+  }
+
+  if (typeof document !== "undefined") {
+    const html = document.documentElement;
+    const body = document.body;
+
+    if (validated.theme_mode === "light") {
+      if (html && html.classList) html.classList.remove("dark");
+      if (body && body.classList) {
+        body.classList.add("light");
+        body.classList.remove("dark");
+      }
+    } else {
+      if (html && html.classList) html.classList.add("dark");
+      if (body && body.classList) {
+        body.classList.remove("light");
+        body.classList.add("dark");
+      }
+    }
+
+    if (html && html.style && typeof html.style.setProperty === "function") {
+      Object.entries(cssVars).forEach(([prop, val]) => {
+        html.style.setProperty(prop, val);
+      });
+    }
+
+    if (body && body.classList) {
+      if (useCustomAccent) {
+        body.classList.add("custom-user-accent");
+        if (body.style && typeof body.style.setProperty === "function") {
+          Object.entries(cssVars).forEach(([prop, val]) => {
+            body.style.setProperty(prop, val);
+          });
+        }
+      } else {
+        body.classList.remove("custom-user-accent");
+        if (body.style && typeof body.style.removeProperty === "function") {
+          body.style.removeProperty("--accent-vigor");
+          body.style.removeProperty("--accent-vigor-hover");
+        }
+      }
+    }
+
+    const icon = document.getElementById("theme-icon");
+    const sidebarIcon = document.getElementById("theme-icon-sidebar");
+    const iconName = validated.theme_mode === "light" ? "sun" : "moon";
+    if (icon) icon.outerHTML = `<i id="theme-icon" data-lucide="${iconName}" class="w-4 h-4 text-slate-300"></i>`;
+    if (sidebarIcon) sidebarIcon.outerHTML = `<i id="theme-icon-sidebar" data-lucide="${iconName}" class="w-4 h-4 text-slate-400"></i>`;
+
+    const themeColorMeta = typeof document.querySelector === "function"
+      ? document.querySelector('meta[name="theme-color"]')
+      : null;
+    if (themeColorMeta && typeof themeColorMeta.setAttribute === "function") {
+      themeColorMeta.setAttribute("content", validated.theme_mode === "light" ? "#f9fafb" : "#000000");
+    }
+  }
+
+  if (options.persist !== false && typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem("gymTheme", validated.theme_mode);
+      if (useCustomAccent) {
+        localStorage.setItem("vigor_accent_color", validated.accent_color);
+      }
+    } catch (_) {}
+  }
+
+  if (typeof safeCreateIcons === "function") {
+    safeCreateIcons();
+  }
+  if (typeof updateAccountThemeControlsUI === "function") {
+    updateAccountThemeControlsUI();
+  }
+
+  return {
+    theme_mode: validated.theme_mode,
+    accent_color: validated.accent_color,
+    cssVars,
+  };
+}
+
+function clearLocalAccountState() {
+  if (typeof _saveToCloudTimer !== "undefined" && _saveToCloudTimer) {
+    clearTimeout(_saveToCloudTimer);
+    _saveToCloudTimer = null;
+  }
+  if (typeof _cloudSyncTimer !== "undefined" && _cloudSyncTimer) {
+    clearTimeout(_cloudSyncTimer);
+    _cloudSyncTimer = null;
+  }
+  if (typeof syncIntervalId !== "undefined" && syncIntervalId) {
+    clearInterval(syncIntervalId);
+    syncIntervalId = null;
+  }
+
+  isSyncing = false;
+  authSession = null;
+  authUser = null;
+  authProfile = null;
+  currentAccentColor = "";
+
+  routinesList = [];
+  routineData = [];
+  completedSets = {};
+  setWeights = {};
+  setReps = {};
+  trainingHistory = {};
+  gamification = {
+    facu: {
+      points: 0,
+      streak: 0,
+      freezes: 0,
+      frozenDays: [],
+      lastRescuePromptDate: null,
+      achievements: [],
+      lastReset: 0,
+    },
+    alma: {
+      points: 0,
+      streak: 0,
+      freezes: 0,
+      frozenDays: [],
+      lastRescuePromptDate: null,
+      achievements: [],
+      lastReset: 0,
+    },
+  };
+  waterState = {
+    facu: 0,
+    alma: 0,
+    facuGoal: 2500,
+    almaGoal: 2000,
+    history: [],
+    date: new Date().toDateString(),
+  };
+  nutritionMeals = [];
+  nutritionGoals = typeof getDefaultNutritionGoalForUser === "function"
+    ? { facu: getDefaultNutritionGoalForUser(), alma: getDefaultNutritionGoalForUser() }
+    : {
+        facu: { calories: 2200, protein: 150, carbs: 240, fat: 70, updatedAt: null },
+        alma: { calories: 2200, protein: 150, carbs: 240, fat: 70, updatedAt: null },
+      };
+  chatMessages = [];
+  if (typeof expandedNutritionMealIds !== "undefined" && expandedNutritionMealIds && typeof expandedNutritionMealIds.clear === "function") {
+    expandedNutritionMealIds.clear();
+  }
+
+  const core = getAuthCoreApi();
+  if (core && typeof core.sanitizeSensitiveLocalStorageKeys === "function") {
+    try {
+      core.sanitizeSensitiveLocalStorageKeys(typeof localStorage !== "undefined" ? localStorage : null);
+    } catch (_) {}
+  } else if (typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
+    try {
+      localStorage.removeItem("vigor_auth_session");
+      localStorage.removeItem("vigor_user_profile");
+    } catch (_) {}
+  }
+
+  if (typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
+    try {
+      localStorage.removeItem("vigor_accent_color");
+    } catch (_) {}
+  }
+}
+
+function getAuthApiEndpoint(apiPath) {
+  const customUrl = typeof getCloudApiBaseUrl === "function" ? getCloudApiBaseUrl() : "";
+  if (customUrl) {
+    return `${customUrl.replace(/\/+$/, "")}${apiPath}`;
+  }
+  if (typeof window !== "undefined" && window.__CLOUD_API_URL__) {
+    return `${window.__CLOUD_API_URL__.replace(/\/+$/, "")}${apiPath}`;
+  }
+  const isNative = Boolean(typeof window !== "undefined" && window.Capacitor?.isNativePlatform?.());
+  if (
+    !isNative &&
+    typeof window !== "undefined" &&
+    window.location &&
+    /^https?:$/i.test(window.location.protocol) &&
+    window.location.origin !== "null"
+  ) {
+    return `${window.location.origin}${apiPath}`;
+  }
+  return null;
+}
+
+function setAuthScreenError(message) {
+  const errEl = document.getElementById("auth-screen-error");
+  if (!errEl) return;
+  const text = String(message || "").trim();
+  if (!text) {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+  } else {
+    errEl.textContent = text;
+    errEl.classList.remove("hidden");
+  }
+}
+
+function switchAuthTab(tab) {
+  const isRegister = tab === "register";
+  const loginTab = document.getElementById("auth-tab-login");
+  const registerTab = document.getElementById("auth-tab-register");
+  const loginForm = document.getElementById("auth-login-form");
+  const registerForm = document.getElementById("auth-register-form");
+
+  setAuthScreenError("");
+  if (loginForm) loginForm.classList.toggle("hidden", isRegister);
+  if (registerForm) registerForm.classList.toggle("hidden", !isRegister);
+
+  if (loginTab) {
+    loginTab.className = isRegister
+      ? "py-2 px-3 rounded-lg text-xs font-semibold transition-all text-[var(--text-dim)] hover:text-[var(--text-main)]"
+      : "py-2 px-3 rounded-lg text-xs font-semibold transition-all vigor-accent-btn text-white";
+  }
+  if (registerTab) {
+    registerTab.className = isRegister
+      ? "py-2 px-3 rounded-lg text-xs font-semibold transition-all vigor-accent-btn text-white"
+      : "py-2 px-3 rounded-lg text-xs font-semibold transition-all text-[var(--text-dim)] hover:text-[var(--text-main)]";
+  }
+}
+
+function openAuthScreen(options = {}) {
+  const modal = document.getElementById("auth-screen");
+  if (!modal) return;
+  setAuthScreenError("");
+  switchAuthTab(options.tab === "register" ? "register" : "login");
+
+  const legacyBtn = document.getElementById("btn-auth-legacy-continue");
+  const closeBtn = document.getElementById("btn-auth-close");
+  const forceRequired = Boolean(options.forceRequired);
+  if (legacyBtn) legacyBtn.classList.toggle("hidden", forceRequired);
+  if (closeBtn) closeBtn.classList.toggle("hidden", forceRequired);
+
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  safeCreateIcons();
+}
+
+function closeAuthScreen() {
+  const modal = document.getElementById("auth-screen");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+  setAuthScreenError("");
+}
+
+function continueWithLegacyMode() {
+  closeAuthScreen();
+  if (!sessionTraineeSelected && typeof openWhoTrainsModal === "function") {
+    openWhoTrainsModal();
+  } else {
+    const appContent = document.getElementById("app-content");
+    if (appContent) {
+      appContent.classList.remove("hidden");
+      appContent.classList.add("flex");
+    }
+  }
+}
+
+async function signInWithSupabasePassword(email, password) {
+  const { url, key } = getSupabaseConfig();
+  const anonKey = (typeof window !== "undefined" && window.__SUPABASE_ANON_KEY__) || key;
+  const response = await fetch(`${url}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers: {
+      apikey: anonKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ email, password }),
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data || !data.access_token) {
+    const msg = data?.error_description || data?.msg || data?.message || "Credenciales inválidas. Verificá tu email y contraseña.";
+    throw new Error(msg);
+  }
+
+  const expiresAt = data.expires_at
+    ? data.expires_at
+    : Math.floor(Date.now() / 1000) + Number(data.expires_in || 3600);
+
+  const session = {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token || "",
+    expires_at: expiresAt,
+    token_type: data.token_type || "bearer",
+    user: data.user || { email },
+  };
+
+  authSession = session;
+  authUser = session.user;
+  localStorage.setItem("vigor_auth_session", JSON.stringify(session));
+
+  if (session.user?.id) {
+    localStorage.setItem("gymCloudUserId", String(session.user.id));
+  }
+  const fallbackName = session.user?.user_metadata?.display_name || email.split("@")[0];
+  if (fallbackName) {
+    localStorage.setItem("gymUserDisplayName", fallbackName);
+  }
+
+  await syncFromCloud().catch(() => false);
+  closeAuthScreen();
+  if (typeof closeWhoTrainsModal === "function" && sessionTraineeSelected) {
+    closeWhoTrainsModal();
+  }
+  const appContent = document.getElementById("app-content");
+  if (appContent && !document.getElementById("who-trains-gatekeeper")?.classList.contains("flex")) {
+    appContent.classList.remove("hidden");
+    appContent.classList.add("flex");
+  }
+  renderAccountSettingsModal();
+  showToast("check-circle-2", "text-emerald-400", "Sesión iniciada");
+}
+
+async function submitAuthLogin() {
+  const email = String(document.getElementById("auth-login-email")?.value || "").trim().toLowerCase();
+  const password = String(document.getElementById("auth-login-password")?.value || "");
+  const btn = document.getElementById("btn-auth-login-submit");
+
+  if (!email || !password) {
+    setAuthScreenError("Completá tu email y contraseña.");
+    return;
+  }
+
+  setAuthScreenError("");
+  if (btn) btn.disabled = true;
+  try {
+    await signInWithSupabasePassword(email, password);
+  } catch (err) {
+    setAuthScreenError(err?.message || "No se pudo iniciar sesión.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function submitInviteRegister() {
+  const displayName = String(document.getElementById("auth-register-name")?.value || "").trim();
+  const email = String(document.getElementById("auth-register-email")?.value || "").trim().toLowerCase();
+  const password = String(document.getElementById("auth-register-password")?.value || "");
+  const inviteCodeRaw = String(document.getElementById("auth-register-invite")?.value || "").trim();
+  const btn = document.getElementById("btn-auth-register-submit");
+
+  if (!displayName || !email || password.length < 6) {
+    setAuthScreenError("Completá nombre, email válido y contraseña de al menos 6 caracteres.");
+    return;
+  }
+
+  const core = getAuthCoreApi();
+  let inviteCode = inviteCodeRaw.toUpperCase();
+  if (core && typeof core.validateInviteCodeFormat === "function") {
+    const check = core.validateInviteCodeFormat(inviteCodeRaw);
+    if (!check.ok) {
+      setAuthScreenError(check.message);
+      return;
+    }
+    inviteCode = check.code;
+  }
+
+  setAuthScreenError("");
+  if (btn) btn.disabled = true;
+  try {
+    const endpoint = getAuthApiEndpoint("/api/auth/register-invite");
+    if (!endpoint) {
+      setAuthScreenError("Falta configurar la URL del servidor (CLOUD_API_URL) para registrar cuentas.");
+      return;
+    }
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password, displayName, inviteCode }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) {
+      setAuthScreenError(data?.error || `No se pudo crear la cuenta (HTTP ${response.status}).`);
+      return;
+    }
+
+    await signInWithSupabasePassword(email, password);
+  } catch (err) {
+    setAuthScreenError(err?.message || "Error de conexión al registrar la cuenta.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function openPrivacyPolicyModal() {
+  const modal = document.getElementById("privacy-policy-modal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  safeCreateIcons();
+}
+
+function closePrivacyPolicyModal() {
+  const modal = document.getElementById("privacy-policy-modal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+}
+
+function renderAccountAccentSwatches() {
+  const container = document.getElementById("account-accent-swatches");
+  if (!container) return;
+  const core = getAuthCoreApi();
+  const presets = core && Array.isArray(core.ACCENT_PRESETS) ? core.ACCENT_PRESETS : [
+    { id: "emerald", label: "Esmeralda", hex: "#10b981" },
+    { id: "sage", label: "Salvia", hex: "#5F7A61" },
+    { id: "ocean", label: "Océano", hex: "#0ea5e9" },
+    { id: "amber", label: "Ámbar", hex: "#d97706" },
+    { id: "terracotta", label: "Terracota", hex: "#c2410c" },
+    { id: "rose", label: "Carmín", hex: "#be185d" },
+  ];
+
+  container.innerHTML = presets
+    .map(
+      (preset) => `<button type="button" data-accent-hex="${preset.hex}" onclick="selectUserAccentPreset('${preset.hex}')" aria-label="${preset.label}" title="${preset.label}" class="accent-swatch-btn h-9 rounded-lg border border-[var(--border-strong)] flex items-center justify-center" style="background-color:${preset.hex};"><span class="sr-only">${preset.label}</span></button>`,
+    )
+    .join("");
+  updateAccountThemeControlsUI();
+}
+
+function updateAccountThemeControlsUI() {
+  const darkBtn = document.getElementById("btn-theme-mode-dark");
+  const lightBtn = document.getElementById("btn-theme-mode-light");
+  const isLight = currentTheme === "light";
+
+  if (darkBtn) {
+    darkBtn.className = isLight
+      ? "py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)] flex items-center justify-center gap-2 transition-colors"
+      : "py-2 px-3 rounded-xl border-2 border-[var(--accent-vigor)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors";
+  }
+  if (lightBtn) {
+    lightBtn.className = isLight
+      ? "py-2 px-3 rounded-xl border-2 border-[var(--accent-vigor)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors"
+      : "py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-dim)] flex items-center justify-center gap-2 transition-colors";
+  }
+
+  const activeHex = String(currentAccentColor || localStorage.getItem("vigor_accent_color") || "#10b981").toLowerCase();
+  const swatches = document.querySelectorAll("#account-accent-swatches [data-accent-hex]");
+  swatches.forEach((btn) => {
+    const hex = String(btn.getAttribute("data-accent-hex") || "").toLowerCase();
+    btn.classList.toggle("active", hex === activeHex);
+  });
+}
+
+function renderAccountSettingsModal() {
+  const session = getStoredAuthSession();
+  const nameEl = document.getElementById("account-user-name");
+  const emailEl = document.getElementById("account-user-email");
+  const roleEl = document.getElementById("account-user-role-badge");
+  const guestActions = document.getElementById("account-guest-actions");
+  const logoutBtn = document.getElementById("btn-account-logout");
+  const deleteTrigger = document.getElementById("btn-account-delete-trigger");
+
+  const isAuthed = Boolean(session && session.access_token && session.user);
+  if (nameEl) {
+    nameEl.textContent = isAuthed
+      ? authProfile?.display_name || session.user?.user_metadata?.display_name || localStorage.getItem("gymUserDisplayName") || "Atleta"
+      : "Modo compatibilidad local";
+  }
+  if (emailEl) {
+    emailEl.textContent = isAuthed ? session.user?.email || "" : "Sin cuenta iniciada";
+  }
+  if (roleEl) {
+    roleEl.textContent = isAuthed ? (authProfile?.role === "admin" ? "Admin" : "Atleta") : "Local";
+  }
+  if (guestActions) guestActions.classList.toggle("hidden", isAuthed);
+  if (logoutBtn) logoutBtn.classList.toggle("hidden", !isAuthed);
+  if (deleteTrigger) deleteTrigger.classList.toggle("hidden", !isAuthed);
+
+  toggleDeleteAccountConfirmation(false);
+  updateAccountThemeControlsUI();
+}
+
+function openAccountSettingsModal() {
+  const modal = document.getElementById("account-settings-modal");
+  if (!modal) return;
+  renderAccountAccentSwatches();
+  renderAccountSettingsModal();
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  safeCreateIcons();
+}
+
+function closeAccountSettingsModal() {
+  const modal = document.getElementById("account-settings-modal");
+  if (!modal) return;
+  toggleDeleteAccountConfirmation(false);
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+}
+
+async function syncProfileThemeToCloud(themeMode, accentColor) {
+  const session = getStoredAuthSession();
+  if (!session || !session.access_token || !session.user?.id) return;
+  try {
+    await directSupabaseFetch(`profiles?id=eq.${encodeURIComponent(session.user.id)}`, {
+      method: "PATCH",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({
+        theme_mode: themeMode,
+        accent_color: accentColor,
+      }),
+    });
+  } catch (err) {
+    console.warn("No se pudo sincronizar el tema en Supabase:", err);
+  }
+}
+
+function setUserThemeMode(mode) {
+  const activeAccent = currentAccentColor || localStorage.getItem("vigor_accent_color") || "#10b981";
+  const applied = applyUserThemePreferences(
+    { theme_mode: mode, accent_color: activeAccent },
+    { persist: true, customAccent: Boolean(currentAccentColor || localStorage.getItem("vigor_accent_color")) },
+  );
+  syncProfileThemeToCloud(applied.theme_mode, applied.accent_color);
+}
+
+function selectUserAccentPreset(hex) {
+  const applied = applyUserThemePreferences(
+    { theme_mode: currentTheme, accent_color: hex },
+    { persist: true, customAccent: true },
+  );
+  syncProfileThemeToCloud(applied.theme_mode, applied.accent_color);
+}
+
+function toggleDeleteAccountConfirmation(show) {
+  const box = document.getElementById("account-delete-confirm-box");
+  if (!box) return;
+  box.classList.toggle("hidden", !show);
+}
+
+async function clearBrowserCachesBestEffort() {
+  if (typeof caches === "undefined" || typeof caches.keys !== "function") return;
+  try {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((key) => caches.delete(key)));
+  } catch (_) {}
+}
+
+async function logoutAccount() {
+  clearLocalAccountState();
+  await clearBrowserCachesBestEffort();
+  applyUserThemePreferences({ theme_mode: currentTheme || "dark", accent_color: "#10b981" }, { persist: false, customAccent: false });
+  closeAccountSettingsModal();
+  renderAccountSettingsModal();
+  openAuthScreen();
+  showToast("log-out", "text-slate-300", "Sesión cerrada");
+}
+
+async function confirmDeleteAccount() {
+  const btn = document.getElementById("btn-account-delete-confirm");
+  if (btn) btn.disabled = true;
+  try {
+    const endpoint = getAuthApiEndpoint("/api/auth/account");
+    if (!endpoint) {
+      showToast("alert-circle", "text-red-400", "Falta configurar la URL del servidor (CLOUD_API_URL) para eliminar la cuenta.");
+      return;
+    }
+    const response = await fetch(endpoint, {
+      method: "DELETE",
+      headers: {
+        ...getApiAuthHeaders(),
+      },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) {
+      showToast("alert-circle", "text-red-400", data?.error || "No se pudo eliminar la cuenta.");
+      return;
+    }
+
+    clearLocalAccountState();
+    await clearBrowserCachesBestEffort();
+    applyUserThemePreferences({ theme_mode: "dark", accent_color: "#10b981" }, { persist: false, customAccent: false });
+    closeAccountSettingsModal();
+    renderAccountSettingsModal();
+    openAuthScreen();
+    showToast("check-circle-2", "text-emerald-400", "Cuenta y datos eliminados");
+  } catch (err) {
+    showToast("alert-circle", "text-red-400", err?.message || "Error al eliminar la cuenta.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+window.openAuthScreen = openAuthScreen;
+window.closeAuthScreen = closeAuthScreen;
+window.switchAuthTab = switchAuthTab;
+window.submitAuthLogin = submitAuthLogin;
+window.submitInviteRegister = submitInviteRegister;
+window.continueWithLegacyMode = continueWithLegacyMode;
+window.openPrivacyPolicyModal = openPrivacyPolicyModal;
+window.closePrivacyPolicyModal = closePrivacyPolicyModal;
+window.openAccountSettingsModal = openAccountSettingsModal;
+window.closeAccountSettingsModal = closeAccountSettingsModal;
+window.setUserThemeMode = setUserThemeMode;
+window.selectUserAccentPreset = selectUserAccentPreset;
+window.logoutAccount = logoutAccount;
+window.toggleDeleteAccountConfirmation = toggleDeleteAccountConfirmation;
+window.confirmDeleteAccount = confirmDeleteAccount;
+window.applyUserThemePreferences = applyUserThemePreferences;
+window.getAuthBearerHeaders = getAuthBearerHeaders;
+window.getApiAuthHeaders = getApiAuthHeaders;
+window.clearLocalAccountState = clearLocalAccountState;
+
+onReady(() => {
+  authSession = getStoredAuthSession();
+  authUser = authSession?.user || null;
+  try {
+    const cachedProfile = localStorage.getItem("vigor_user_profile");
+    if (cachedProfile) authProfile = JSON.parse(cachedProfile);
+  } catch (_) {}
+  const savedAccent = currentAccentColor || authProfile?.accent_color || "";
+  if (savedAccent) {
+    applyUserThemePreferences(
+      { theme_mode: authProfile?.theme_mode || currentTheme, accent_color: savedAccent },
+      { persist: false, customAccent: true },
+    );
+  }
+  renderAccountAccentSwatches();
+  renderAccountSettingsModal();
 });
 
