@@ -1,4 +1,7 @@
 const { normalizeNutritionAnalysis } = require("../nutrition-core");
+const { setCorsHeaders, sendJson, verifyRequestAuth } = require("./_auth");
+
+const CORS_METHODS = "POST, OPTIONS";
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
 const MAX_IMAGE_BYTES = Math.floor(4.5 * 1024 * 1024);
@@ -13,19 +16,6 @@ function createHttpError(status, message) {
   const err = new Error(message);
   err.status = status;
   return err;
-}
-
-function setCorsHeaders(res) {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, apikey");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-}
-
-function sendJson(res, status, body) {
-  res.statusCode = status;
-  res.setHeader("Content-Type", "application/json");
-  setCorsHeaders(res);
-  res.end(JSON.stringify(body));
 }
 
 function parseJsonString(raw) {
@@ -406,45 +396,63 @@ function mapNormalizedFailure(normalized) {
 /**
  * Create an HTTP handler for POST /api/analyze-food with injectable dependencies.
  */
-function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS, authImpl } = {}) {
   return async function analyzeFoodHandler(req, res) {
     const method = (req.method || "GET").toUpperCase();
     if (method === "OPTIONS") {
       res.statusCode = 204;
-      setCorsHeaders(res);
+      setCorsHeaders(res, req, CORS_METHODS);
       res.end();
       return;
     }
 
     if (method !== "POST") {
-      return sendJson(res, 405, { error: "Método no permitido" });
+      return sendJson(res, 405, { error: "Método no permitido" }, req, CORS_METHODS);
+    }
+
+    // Attach stream listeners synchronously before awaiting auth so microtask-emitted mock streams are not missed.
+    const bodyPromise = readJsonBody(req);
+    bodyPromise.catch(() => {});
+
+    const resolvedEnv = env || process.env;
+    const resolvedFetch = fetchImpl || globalThis.fetch;
+    const auth = await (authImpl || verifyRequestAuth)(req, {
+      env: resolvedEnv,
+      fetchImpl: resolvedFetch,
+    });
+    if (!auth.ok) {
+      return sendJson(
+        res,
+        auth.status,
+        { errorCode: auth.errorCode, error: auth.error },
+        req,
+        CORS_METHODS,
+      );
     }
 
     let body;
     try {
-      body = await readJsonBody(req);
+      body = await bodyPromise;
     } catch (error) {
-      return sendJson(res, error.status || 400, { error: error.message || "JSON inválido" });
+      return sendJson(res, error.status || 400, { error: error.message || "JSON inválido" }, req, CORS_METHODS);
     }
 
     const validated = validateAnalyzeRequest(body);
     if (!validated.ok) {
-      return sendJson(res, validated.status, { error: validated.error });
+      return sendJson(res, validated.status, { error: validated.error }, req, CORS_METHODS);
     }
 
-    const resolvedEnv = env || process.env;
     const geminiApiKey = String(resolvedEnv.GEMINI_API_KEY || "").trim();
     const openrouterApiKey = String(resolvedEnv.OPENROUTER_API_KEY || "").trim();
 
     if (!geminiApiKey && !openrouterApiKey) {
       return sendJson(res, 503, {
         error: "Servicio de análisis nutricional no configurado (falta API key)",
-      });
+      }, req, CORS_METHODS);
     }
 
-    const resolvedFetch = fetchImpl || globalThis.fetch;
     if (typeof resolvedFetch !== "function") {
-      return sendJson(res, 500, { error: "Fetch API no disponible" });
+      return sendJson(res, 500, { error: "Fetch API no disponible" }, req, CORS_METHODS);
     }
 
     const prompt = buildNutritionPrompt(validated);
@@ -475,11 +483,11 @@ function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS
 
         if (result.ok) {
           if (result.normalized.ok) {
-            return sendJson(res, 200, { ...result.normalized.data, provider: "gemini" });
+            return sendJson(res, 200, { ...result.normalized.data, provider: "gemini" }, req, CORS_METHODS);
           }
           if (result.normalized.errorCode === "NO_FOOD_DETECTED") {
             const failure = mapNormalizedFailure(result.normalized);
-            return sendJson(res, failure.status, failure.body);
+            return sendJson(res, failure.status, failure.body, req, CORS_METHODS);
           }
           lastFailure = mapNormalizedFailure(result.normalized);
         }
@@ -502,17 +510,17 @@ function createAnalyzeFoodHandler({ fetchImpl, env, timeoutMs = FETCH_TIMEOUT_MS
 
         if (result.ok) {
           if (result.normalized.ok) {
-            return sendJson(res, 200, { ...result.normalized.data, provider: "openrouter" });
+            return sendJson(res, 200, { ...result.normalized.data, provider: "openrouter" }, req, CORS_METHODS);
           }
           const failure = mapNormalizedFailure(result.normalized);
-          return sendJson(res, failure.status, failure.body);
+          return sendJson(res, failure.status, failure.body, req, CORS_METHODS);
         }
       } catch (_) {
         // Return 502 below.
       }
     }
 
-    return sendJson(res, lastFailure.status, lastFailure.body);
+    return sendJson(res, lastFailure.status, lastFailure.body, req, CORS_METHODS);
   };
 }
 

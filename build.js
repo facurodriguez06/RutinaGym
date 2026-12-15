@@ -4,6 +4,7 @@ const path = require('path');
 const filesToCopy = [
   'index.html',
   'script.js',
+  'auth-core.js',
   'nutrition-core.js',
   'barcode-scanner.js',
   'styles.css',
@@ -55,15 +56,19 @@ if (fs.existsSync(assetsSrc)) {
   console.log(`[OK] Copied assets folder -> www/assets`);
 }
 
-// Generate config.js with Supabase credentials and optional Cloud API URL
+// Generate config.js with public Supabase URL/anon key and optional Cloud API / Auth flags
 const cloudApiUrl = process.env.CLOUD_API_URL || process.env.VITE_CLOUD_API_URL || '';
 const supabaseUrl = process.env.SUPABASE_URL || "https://gyocrhodtttlmgkszpeh.supabase.co";
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd5b2NyaG9kdHR0bG1na3N6cGVoIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3OTQ0MjM2NCwiZXhwIjoyMDk1MDE4MzY0fQ.qaZskkRDSlc_rVDMM2donaCA840D9SpVgCBVMBcGNCk";
+const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || '';
+const authRequiredRaw = String(process.env.AUTH_REQUIRED || '').trim().toLowerCase();
 
-let configContent = `window.__SUPABASE_URL__ = ${JSON.stringify(supabaseUrl)};\nwindow.__SUPABASE_KEY__ = ${JSON.stringify(supabaseKey)};\n`;
+let configContent = `window.__SUPABASE_URL__ = ${JSON.stringify(supabaseUrl)};\nwindow.__SUPABASE_ANON_KEY__ = ${JSON.stringify(supabaseAnonKey)};\n`;
 if (cloudApiUrl) {
   configContent += `window.__CLOUD_API_URL__ = ${JSON.stringify(cloudApiUrl.replace(/\/+$/, ''))};\n`;
   console.log(`[OK] config.js → CLOUD_API_URL=${cloudApiUrl}`);
+}
+if (authRequiredRaw === 'true' || authRequiredRaw === 'false') {
+  configContent += `window.__AUTH_REQUIRED__ = ${authRequiredRaw === 'true'};\n`;
 }
 fs.writeFileSync(path.join(destDir, 'config.js'), configContent);
 fs.writeFileSync(path.join(__dirname, 'config.js'), configContent);

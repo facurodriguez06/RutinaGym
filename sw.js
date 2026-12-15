@@ -1,13 +1,43 @@
-const CACHE_NAME = "gym-rutina-v31"; // Incrementar versión para forzar actualización
+const CACHE_NAME = "gym-rutina-v32"; // Incrementar versión para forzar actualización
 const urlsToCache = [
   "./",
   "./index.html",
   "./styles.css",
+  "./auth-core.js",
   "./nutrition-core.js",
   "./barcode-scanner.js",
   "./script.js",
   "./favicon.svg",
 ];
+
+/**
+ * Return true when a request must bypass Cache Storage reads and writes.
+ * Covers non-GET mutations, /api/* routes, Supabase auth/rest endpoints, and non-http(s) schemes.
+ */
+function shouldBypassCache(request) {
+  if (!request || (request.method || "GET").toUpperCase() !== "GET") {
+    return true;
+  }
+
+  let parsedUrl;
+  try {
+    const baseOrigin = self.location && self.location.origin ? self.location.origin : "http://localhost";
+    parsedUrl = new URL(request.url, baseOrigin);
+  } catch {
+    return true;
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return true;
+  }
+
+  const { pathname } = parsedUrl;
+  return (
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/auth/v1/") ||
+    pathname.startsWith("/rest/v1/")
+  );
+}
 
 self.addEventListener("install", (event) => {
   self.skipWaiting(); // Force activation
@@ -21,6 +51,11 @@ self.addEventListener("install", (event) => {
 // Network First Strategy: siempre intenta buscar del servidor primero
 // Solo usa caché si no hay conexión (para que funcione offline)
 self.addEventListener("fetch", (event) => {
+  if (shouldBypassCache(event.request)) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
   event.respondWith(
     fetch(event.request)
       .then((response) => {

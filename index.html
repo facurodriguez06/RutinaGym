@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=13">
+    <link rel="stylesheet" href="styles.css?v=14">
 
     <style>
         /* Hide Number Input Spinners */
@@ -142,7 +142,15 @@
                 </button>
             </nav>
 
-            <div class="mt-auto pt-4 border-t border-slate-800/50">
+            <div class="mt-auto pt-4 border-t border-slate-800/50 space-y-2">
+                <button id="account-settings-sidebar-btn" onclick="openAccountSettingsModal()"
+                    class="w-full flex items-center justify-between px-4 py-3 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white transition-all border border-slate-800 bg-slate-950/30">
+                    <span class="flex items-center gap-2.5 text-sm font-medium">
+                        <i data-lucide="settings" class="w-4 h-4 text-[var(--accent-vigor)]"></i>
+                        <span>Mi cuenta y tema</span>
+                    </span>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-slate-500"></i>
+                </button>
                 <button id="theme-toggle-sidebar" onclick="toggleTheme()"
                     class="w-full flex items-center justify-between px-4 py-3 rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white transition-all border border-slate-800 bg-slate-950/30">
                     <span class="text-sm font-medium">Tema</span>
@@ -2113,6 +2121,18 @@
                     </div>
                 </button>
             </div>
+
+            <div class="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+                <button type="button" onclick="openAuthScreen()"
+                    class="flex-1 py-2 px-3 rounded-xl border border-slate-800 bg-slate-950 hover:border-[var(--accent-vigor)] text-xs font-semibold text-slate-300 hover:text-white transition-all flex items-center justify-center gap-2">
+                    <i data-lucide="shield-check" class="w-4 h-4 text-[var(--accent-vigor)]"></i>
+                    <span>Mi cuenta</span>
+                </button>
+                <button type="button" onclick="openPrivacyPolicyModal()"
+                    class="py-2 px-3 rounded-xl border border-slate-800 bg-slate-950 hover:border-slate-700 text-xs font-medium text-slate-400 hover:text-white transition-all">
+                    Privacidad
+                </button>
+            </div>
         </div>
     </div>
 
@@ -2531,7 +2551,281 @@
         </div>
     </div>
 
+    <!-- Auth Screen Modal (Login & Invite-Only Registration) -->
+    <div id="auth-screen"
+        class="fixed inset-0 z-[110] hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+        <div class="vigor-surface-card w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 shadow-2xl space-y-5 my-auto">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] flex items-center justify-center p-1.5 shrink-0">
+                        <img src="favicon.svg" class="w-full h-full object-contain" alt="Vigor">
+                    </div>
+                    <div>
+                        <h2 class="text-lg font-bold text-[var(--text-main)] leading-tight">VIGOR — Acceso privado</h2>
+                        <p class="text-xs text-[var(--text-dim)]">Entrenamiento, hidratación y nutrición por cuenta</p>
+                    </div>
+                </div>
+                <button type="button" id="btn-auth-close" onclick="closeAuthScreen()" aria-label="Cerrar acceso"
+                    class="p-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[var(--text-dim)] hover:text-[var(--text-main)]">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <!-- Tab Switcher -->
+            <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[var(--bg-panel-alt)] border border-[var(--border-strong)]">
+                <button type="button" id="auth-tab-login" onclick="switchAuthTab('login')"
+                    class="py-2 px-3 rounded-lg text-xs font-semibold transition-all vigor-accent-btn text-white">
+                    Iniciar sesión
+                </button>
+                <button type="button" id="auth-tab-register" onclick="switchAuthTab('register')"
+                    class="py-2 px-3 rounded-lg text-xs font-semibold transition-all text-[var(--text-dim)] hover:text-[var(--text-main)]">
+                    Crear cuenta
+                </button>
+            </div>
+
+            <!-- Error Banner -->
+            <div id="auth-screen-error" role="alert"
+                class="hidden px-3.5 py-2.5 rounded-xl border border-red-500/40 bg-red-500/10 text-xs font-medium text-red-400">
+            </div>
+
+            <!-- Login Form -->
+            <form id="auth-login-form" onsubmit="event.preventDefault(); submitAuthLogin();" class="space-y-3.5">
+                <div>
+                    <label for="auth-login-email" class="block text-xs font-semibold text-[var(--text-dim)] mb-1.5">Email</label>
+                    <input type="email" id="auth-login-email" required autocomplete="email"
+                        placeholder="tu@email.com"
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-sm text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                </div>
+                <div>
+                    <label for="auth-login-password" class="block text-xs font-semibold text-[var(--text-dim)] mb-1.5">Contraseña</label>
+                    <input type="password" id="auth-login-password" required autocomplete="current-password"
+                        placeholder="••••••••"
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-sm text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                </div>
+                <button type="submit" id="btn-auth-login-submit"
+                    class="w-full py-2.5 px-4 rounded-xl vigor-accent-btn text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors">
+                    <i data-lucide="log-in" class="w-4 h-4"></i>
+                    <span>Iniciar sesión</span>
+                </button>
+            </form>
+
+            <!-- Invite-Only Registration Form -->
+            <form id="auth-register-form" onsubmit="event.preventDefault(); submitInviteRegister();" class="hidden space-y-3">
+                <div>
+                    <label for="auth-register-name" class="block text-xs font-semibold text-[var(--text-dim)] mb-1.5">Nombre visible</label>
+                    <input type="text" id="auth-register-name" required maxlength="60" autocomplete="name"
+                        placeholder="Ej: Facu"
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-sm text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                </div>
+                <div>
+                    <label for="auth-register-email" class="block text-xs font-semibold text-[var(--text-dim)] mb-1.5">Email</label>
+                    <input type="email" id="auth-register-email" required autocomplete="email"
+                        placeholder="tu@email.com"
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-sm text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                </div>
+                <div>
+                    <label for="auth-register-password" class="block text-xs font-semibold text-[var(--text-dim)] mb-1.5">Contraseña (mín. 6 caracteres)</label>
+                    <input type="password" id="auth-register-password" required minlength="6" autocomplete="new-password"
+                        placeholder="••••••••"
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-sm text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                </div>
+                <div>
+                    <label for="auth-register-invite" class="block text-xs font-semibold text-[var(--text-dim)] mb-1.5">Código de invitación</label>
+                    <input type="text" id="auth-register-invite" required maxlength="32"
+                        placeholder="Ej: VIGOR-BETA-01"
+                        class="w-full px-3.5 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-sm font-mono uppercase text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                </div>
+                <button type="submit" id="btn-auth-register-submit"
+                    class="w-full py-2.5 px-4 rounded-xl vigor-accent-btn text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                    <span>Crear cuenta</span>
+                </button>
+            </form>
+
+            <div class="pt-3 border-t border-[var(--border-strong)] space-y-2.5 text-center">
+                <button type="button" id="btn-auth-legacy-continue" onclick="continueWithLegacyMode()"
+                    class="w-full py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text-main)] transition-colors">
+                    Continuar sin cuenta (modo compatibilidad local)
+                </button>
+                <button type="button" onclick="openPrivacyPolicyModal()"
+                    class="text-xs font-medium text-[var(--accent-vigor)] hover:underline inline-flex items-center gap-1.5">
+                    <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                    <span>Política de Privacidad</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Account Settings & Theme Modal -->
+    <div id="account-settings-modal"
+        class="fixed inset-0 z-[115] hidden items-center justify-center p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+        <div class="vigor-surface-card w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 shadow-2xl space-y-5 my-auto">
+            <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-2.5">
+                    <i data-lucide="user-cog" class="w-5 h-5 text-[var(--accent-vigor)]"></i>
+                    <h3 class="text-base font-bold text-[var(--text-main)]">Mi cuenta y tema</h3>
+                </div>
+                <button type="button" onclick="closeAccountSettingsModal()" aria-label="Cerrar ajustes de cuenta"
+                    class="p-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[var(--text-dim)] hover:text-[var(--text-main)]">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <!-- Account Identity Card -->
+            <div class="p-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <p id="account-user-name" class="text-sm font-bold text-[var(--text-main)] truncate">Modo local</p>
+                        <p id="account-user-email" class="text-xs text-[var(--text-dim)] truncate">Sin sesión iniciada</p>
+                    </div>
+                    <span id="account-user-role-badge"
+                        class="px-2 py-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-[10px] font-mono uppercase tracking-wider text-[var(--text-dim)] shrink-0">
+                        Invitado
+                    </span>
+                </div>
+                <div id="account-guest-actions" class="pt-1">
+                    <button type="button" onclick="closeAccountSettingsModal(); openAuthScreen();"
+                        class="w-full py-2 px-3 rounded-lg vigor-accent-btn text-white text-xs font-semibold flex items-center justify-center gap-1.5">
+                        <i data-lucide="log-in" class="w-3.5 h-3.5"></i>
+                        <span>Iniciar sesión / Registrarme</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Theme Mode & Curated Accent Swatches -->
+            <div class="space-y-3">
+                <div>
+                    <span class="block text-xs font-mono uppercase tracking-wider text-[var(--text-dim)] mb-2">Apariencia</span>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" id="btn-theme-mode-dark" onclick="setUserThemeMode('dark')"
+                            class="py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors">
+                            <i data-lucide="moon" class="w-4 h-4"></i>
+                            <span>Oscuro</span>
+                        </button>
+                        <button type="button" id="btn-theme-mode-light" onclick="setUserThemeMode('light')"
+                            class="py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors">
+                            <i data-lucide="sun" class="w-4 h-4"></i>
+                            <span>Claro</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div>
+                    <span class="block text-xs font-mono uppercase tracking-wider text-[var(--text-dim)] mb-2">Color de acento</span>
+                    <div id="account-accent-swatches" class="grid grid-cols-6 gap-2">
+                        <button type="button" data-accent-hex="#10b981" onclick="selectUserAccentPreset('#10b981')" aria-label="Esmeralda" title="Esmeralda"
+                            class="accent-swatch-btn h-9 rounded-lg border border-[var(--border-strong)] flex items-center justify-center" style="background-color:#10b981;">
+                            <span class="sr-only">Esmeralda</span>
+                        </button>
+                        <button type="button" data-accent-hex="#5F7A61" onclick="selectUserAccentPreset('#5F7A61')" aria-label="Salvia" title="Salvia"
+                            class="accent-swatch-btn h-9 rounded-lg border border-[var(--border-strong)] flex items-center justify-center" style="background-color:#5F7A61;">
+                            <span class="sr-only">Salvia</span>
+                        </button>
+                        <button type="button" data-accent-hex="#0ea5e9" onclick="selectUserAccentPreset('#0ea5e9')" aria-label="Océano" title="Océano"
+                            class="accent-swatch-btn h-9 rounded-lg border border-[var(--border-strong)] flex items-center justify-center" style="background-color:#0ea5e9;">
+                            <span class="sr-only">Océano</span>
+                        </button>
+                        <button type="button" data-accent-hex="#d97706" onclick="selectUserAccentPreset('#d97706')" aria-label="Ámbar" title="Ámbar"
+                            class="accent-swatch-btn h-9 rounded-lg border border-[var(--border-strong)] flex items-center justify-center" style="background-color:#d97706;">
+                            <span class="sr-only">Ámbar</span>
+                        </button>
+                        <button type="button" data-accent-hex="#c2410c" onclick="selectUserAccentPreset('#c2410c')" aria-label="Terracota" title="Terracota"
+                            class="accent-swatch-btn h-9 rounded-lg border border-[var(--border-strong)] flex items-center justify-center" style="background-color:#c2410c;">
+                            <span class="sr-only">Terracota</span>
+                        </button>
+                        <button type="button" data-accent-hex="#be185d" onclick="selectUserAccentPreset('#be185d')" aria-label="Carmín" title="Carmín"
+                            class="accent-swatch-btn h-9 rounded-lg border border-[var(--border-strong)] flex items-center justify-center" style="background-color:#be185d;">
+                            <span class="sr-only">Carmín</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Privacy & Session Actions -->
+            <div class="pt-3 border-t border-[var(--border-strong)] space-y-2.5">
+                <button type="button" onclick="openPrivacyPolicyModal()"
+                    class="w-full py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-main)] flex items-center justify-between">
+                    <span class="flex items-center gap-2">
+                        <i data-lucide="file-text" class="w-4 h-4 text-[var(--text-dim)]"></i>
+                        <span>Política de Privacidad</span>
+                    </span>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-[var(--text-dim)]"></i>
+                </button>
+
+                <button type="button" id="btn-account-logout" onclick="logoutAccount()"
+                    class="w-full py-2.5 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2">
+                    <i data-lucide="log-out" class="w-4 h-4"></i>
+                    <span>Cerrar sesión</span>
+                </button>
+
+                <button type="button" id="btn-account-delete-trigger" onclick="toggleDeleteAccountConfirmation(true)"
+                    class="w-full py-2.5 px-3 rounded-xl border border-red-500/40 bg-red-500/10 hover:bg-red-500/20 text-xs font-semibold text-red-400 flex items-center justify-center gap-2">
+                    <i data-lucide="trash-2" class="w-4 h-4"></i>
+                    <span>Eliminar mi cuenta y datos</span>
+                </button>
+
+                <div id="account-delete-confirm-box" class="hidden p-3.5 rounded-xl border border-red-500/50 bg-red-500/10 space-y-2.5">
+                    <p class="text-xs text-red-300 leading-relaxed">
+                        Esta acción es irreversible. Se eliminarán tu cuenta, rutinas, historial, hidratación y comidas registradas de forma definitiva.
+                    </p>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="toggleDeleteAccountConfirmation(false)"
+                            class="flex-1 py-2 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-medium text-[var(--text-main)]">
+                            Cancelar
+                        </button>
+                        <button type="button" id="btn-account-delete-confirm" onclick="confirmDeleteAccount()"
+                            class="flex-1 py-2 px-3 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-semibold text-white">
+                            Confirmar eliminación
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Spanish Privacy Policy Modal -->
+    <div id="privacy-policy-modal"
+        class="fixed inset-0 z-[120] hidden items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+        <div class="vigor-surface-card w-full max-w-lg max-h-[85dvh] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] flex flex-col overflow-hidden shadow-2xl">
+            <div class="px-5 py-4 border-b border-[var(--border-strong)] flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <i data-lucide="shield-check" class="w-5 h-5 text-[var(--accent-vigor)]"></i>
+                    <h3 class="text-base font-bold text-[var(--text-main)]">Política de Privacidad</h3>
+                </div>
+                <button type="button" onclick="closePrivacyPolicyModal()" aria-label="Cerrar política de privacidad"
+                    class="p-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[var(--text-dim)] hover:text-[var(--text-main)]">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div class="p-5 overflow-y-auto space-y-4 text-xs text-[var(--text-secondary)] leading-relaxed">
+                <div>
+                    <h4 class="text-sm font-semibold text-[var(--text-main)] mb-1">1. Uso de cámara y galería</h4>
+                    <p>VIGOR solicita acceso a la cámara (<span class="font-mono">getUserMedia</span>) o a la galería de imágenes únicamente cuando abrís el escáner nutricional para fotografiar platos, leer etiquetas o detectar códigos de barras. Las imágenes se procesan bajo demanda para estimar macronutrientes y nunca se capturan en segundo plano.</p>
+                </div>
+                <div>
+                    <h4 class="text-sm font-semibold text-[var(--text-main)] mb-1">2. Datos de entrenamiento, hidratación y nutrición</h4>
+                    <p>Almacenamos tu email, nombre visible, preferencias de apariencia, rutinas, pesos, historial de sesiones, registro de agua y comidas en almacenamiento local y en Supabase de forma aislada por cuenta mediante políticas de seguridad por fila (RLS).</p>
+                </div>
+                <div>
+                    <h4 class="text-sm font-semibold text-[var(--text-main)] mb-1">3. Eliminación total de cuenta y datos</h4>
+                    <p>Tenés derecho a eliminar tu cuenta y toda tu información en cualquier momento desde <strong>Mi cuenta y tema</strong> pulsando <strong>Eliminar mi cuenta y datos</strong>. Esta acción ejecuta un borrado en cascada (<span class="font-mono">ON DELETE CASCADE</span>) en el servidor y limpia la sesión y datos locales del dispositivo.</p>
+                </div>
+                <div>
+                    <h4 class="text-sm font-semibold text-[var(--text-main)] mb-1">4. Uso privado sin terceros publicitarios</h4>
+                    <p>No vendemos ni compartimos tus datos personales con redes publicitarias o terceros ajenos al funcionamiento de sincronización y análisis nutricional solicitado.</p>
+                </div>
+            </div>
+            <div class="px-5 py-3.5 border-t border-[var(--border-strong)] bg-[var(--bg-panel-alt)] flex justify-end shrink-0">
+                <button type="button" onclick="closePrivacyPolicyModal()"
+                    class="px-4 py-2 rounded-xl vigor-accent-btn text-white text-xs font-semibold">
+                    Entendido
+                </button>
+            </div>
+        </div>
+    </div>
+
     <script src="config.js"></script>
+    <script src="auth-core.js"></script>
     <script src="nutrition-core.js"></script>
     <script src="barcode-scanner.js"></script>
     <script src="script.js" defer></script>

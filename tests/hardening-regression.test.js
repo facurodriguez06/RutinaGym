@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 
 const NutritionCore = require('../nutrition-core.js');
+const AuthCore = require('../auth-core.js');
 const root = path.resolve(__dirname, '..');
 const scriptSource = fs.readFileSync(path.join(root, 'script.js'), 'utf8');
 
@@ -71,6 +72,8 @@ function createScriptHarness(overrides = {}, extraFns = []) {
     AbortController: overrides.AbortController || globalThis.AbortController,
     foodScannerState: overrides.foodScannerState || { items: [] },
     getNutritionCoreApi: () => NutritionCore,
+    AuthCore: overrides.AuthCore || AuthCore,
+    getAuthCoreApi: () => overrides.AuthCore || AuthCore,
     getDefaultNutritionGoalForUser: () => ({ ...NutritionCore.DEFAULT_NUTRITION_GOALS, updatedAt: null }),
     getNutritionCloudUserId: (userKey) => (userKey === 'alma' ? 'alma-id' : 'facu-id'),
     resolveNutritionUserKey: (userId) => (String(userId || '').includes('alma') ? 'alma' : 'facu'),
@@ -1092,4 +1095,440 @@ test('applyLabelScaleMode toggles between serving and per100g and updates items,
   assert.equal(ctx.foodScannerState.items[0].calories, 120);
   assert.equal(ctx.foodScannerState.items[0].protein, 24);
   assert.equal(calEl.textContent, '120 kcal');
+});
+
+test('applyUserThemePreferences applies dark/light class and --accent-vigor / --accent-vigor-hover CSS variables cleanly', () => {
+  const htmlClasses = new Set(['dark']);
+  const bodyClasses = new Set(['dark']);
+  const cssVars = new Map();
+  const bodyCssVars = new Map();
+  const makeClassList = (set) => ({
+    add: (...cls) => cls.forEach((c) => set.add(c)),
+    remove: (...cls) => cls.forEach((c) => set.delete(c)),
+    contains: (c) => set.has(c),
+    toggle: (c, force) => {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return Boolean(force);
+    },
+  });
+
+  const docEl = {
+    classList: makeClassList(htmlClasses),
+    style: { setProperty: (k, v) => cssVars.set(k, v) },
+  };
+  const bodyEl = {
+    classList: makeClassList(bodyClasses),
+    style: { setProperty: (k, v) => bodyCssVars.set(k, v) },
+  };
+
+  const stored = new Map();
+  const ctx = createScriptHarness(
+    {
+      currentTheme: 'dark',
+      localStorage: {
+        getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+        setItem: (k, v) => stored.set(k, String(v)),
+        removeItem: (k) => stored.delete(k),
+      },
+      document: {
+        documentElement: docEl,
+        body: bodyEl,
+        getElementById: () => null,
+        querySelector: () => null,
+      },
+    },
+    ['applyUserThemePreferences'],
+  );
+
+  const lightApplied = ctx.applyUserThemePreferences({ theme_mode: 'light', accent_color: '#5F7A61' });
+  assert.equal(lightApplied.theme_mode, 'light');
+  assert.equal(lightApplied.accent_color, '#5F7A61');
+  assert.equal(htmlClasses.has('dark'), false);
+  assert.equal(bodyClasses.has('light'), true);
+  assert.equal(bodyClasses.has('dark'), false);
+  assert.equal(cssVars.get('--accent-vigor'), '#5F7A61');
+  assert.equal(cssVars.get('--accent-vigor-hover'), '#4b634d');
+
+  const darkApplied = ctx.applyUserThemePreferences({ theme_mode: 'dark', accent_color: '#0ea5e9' });
+  assert.equal(darkApplied.theme_mode, 'dark');
+  assert.equal(htmlClasses.has('dark'), true);
+  assert.equal(bodyClasses.has('dark'), true);
+  assert.equal(bodyClasses.has('light'), false);
+  assert.equal(cssVars.get('--accent-vigor'), '#0ea5e9');
+  assert.equal(cssVars.get('--accent-vigor-hover'), '#0284c7');
+});
+
+test('getAuthBearerHeaders returns Authorization Bearer header from stored session and empty object when logged out', () => {
+  const futureEpochSec = Math.floor(Date.now() / 1000) + 3600;
+  const pastEpochSec = Math.floor(Date.now() / 1000) - 300;
+  let storedSession = JSON.stringify({
+    access_token: 'jwt-valid-token',
+    expires_at: futureEpochSec,
+  });
+
+  const ctx = createScriptHarness(
+    {
+      localStorage: {
+        getItem: (k) => (k === 'vigor_auth_session' ? storedSession : null),
+        setItem: () => {},
+        removeItem: () => {},
+      },
+    },
+    ['getStoredAuthSession', 'getAuthBearerHeaders'],
+  );
+
+  assert.deepEqual({ ...ctx.getAuthBearerHeaders() }, { Authorization: 'Bearer jwt-valid-token' });
+
+  storedSession = JSON.stringify({
+    access_token: 'jwt-expired-token',
+    expires_at: pastEpochSec,
+  });
+  assert.deepEqual({ ...ctx.getAuthBearerHeaders() }, {});
+
+  storedSession = null;
+  assert.deepEqual({ ...ctx.getAuthBearerHeaders() }, {});
+});
+
+test('clearLocalAccountState clears timers, resets user globals, and invokes AuthCore.sanitizeSensitiveLocalStorageKeys safely without throwing', () => {
+  const sanitizeCalls = [];
+  const clearedTimeouts = [];
+  const clearedIntervals = [];
+  const throwingStorage = {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => { throw new Error('storage locked'); },
+  };
+
+  const ctx = createScriptHarness(
+    {
+      authSession: { access_token: 'tok' },
+      authUser: { id: 'u1' },
+      authProfile: { id: 'u1' },
+      _saveToCloudTimer: 101,
+      _cloudSyncTimer: 202,
+      syncIntervalId: 303,
+      routinesList: [{ id: 'r1', name: 'Push' }],
+      routineData: [{ day: 'Lunes' }],
+      completedSets: { '0-0-0': { facu: true } },
+      setWeights: { '0-0-0': { facu: '80' } },
+      setReps: { '0-0-0': { facu: '10' } },
+      trainingHistory: { '2026-12-15': { facu: true } },
+      gamification: { facu: { points: 99, streak: 5, freezes: 2, frozenDays: ['2026-12-10'], achievements: ['a1'] }, alma: { points: 50 } },
+      waterState: { facu: 1500, alma: 1000, facuGoal: 3000, almaGoal: 2500 },
+      nutritionMeals: [{ id: 'm1', mealName: 'Pollo' }],
+      nutritionGoals: { facu: { calories: 3000, protein: 200, carbs: 300, fat: 80, updatedAt: '2026-12-15' }, alma: { calories: 2000 } },
+      chatMessages: [{ role: 'user', content: 'hola' }],
+      clearTimeout: (id) => clearedTimeouts.push(id),
+      clearInterval: (id) => clearedIntervals.push(id),
+      localStorage: throwingStorage,
+      AuthCore: {
+        ...AuthCore,
+        sanitizeSensitiveLocalStorageKeys(storage) {
+          sanitizeCalls.push(storage);
+          return AuthCore.sanitizeSensitiveLocalStorageKeys(storage);
+        },
+      },
+    },
+    ['clearLocalAccountState'],
+  );
+
+  assert.doesNotThrow(() => ctx.clearLocalAccountState());
+  assert.equal(sanitizeCalls.length, 1);
+  assert.equal(sanitizeCalls[0], throwingStorage);
+  assert.deepEqual(clearedTimeouts, [101, 202]);
+  assert.deepEqual(clearedIntervals, [303]);
+  assert.equal(ctx._saveToCloudTimer, null);
+  assert.equal(ctx._cloudSyncTimer, null);
+  assert.equal(ctx.syncIntervalId, null);
+  assert.equal(ctx.authSession, null);
+  assert.equal(ctx.authUser, null);
+  assert.equal(ctx.authProfile, null);
+  assert.deepEqual(Array.from(ctx.routinesList), []);
+  assert.deepEqual(Array.from(ctx.routineData), []);
+  assert.deepEqual({ ...ctx.completedSets }, {});
+  assert.deepEqual({ ...ctx.setWeights }, {});
+  assert.deepEqual({ ...ctx.setReps }, {});
+  assert.deepEqual({ ...ctx.trainingHistory }, {});
+  assert.equal(ctx.gamification.facu.points, 0);
+  assert.equal(ctx.gamification.alma.points, 0);
+  assert.equal(ctx.waterState.facu, 0);
+  assert.equal(ctx.waterState.alma, 0);
+  assert.deepEqual(Array.from(ctx.nutritionMeals), []);
+  assert.equal(ctx.nutritionGoals.facu.updatedAt, null);
+  assert.deepEqual(Array.from(ctx.chatMessages), []);
+});
+
+test('directSupabaseFetch clears expired session, never attaches service_role fallback, and rejects when __AUTH_REQUIRED__ is true without session', async () => {
+  const fetchCalls = [];
+  const removedKeys = [];
+  const pastSec = Math.floor(Date.now() / 1000) - 120;
+  const futureSec = Math.floor(Date.now() / 1000) + 3600;
+  let storedSession = JSON.stringify({ access_token: 'expired-jwt', expires_at: pastSec });
+
+  const ctx = createScriptHarness(
+    {
+      SUPABASE_DEFAULT_URL: 'https://example.supabase.co',
+      window: {
+        __SUPABASE_URL__: 'https://example.supabase.co',
+        __SUPABASE_ANON_KEY__: 'anon-key-123',
+        __AUTH_REQUIRED__: false,
+      },
+      localStorage: {
+        getItem: (k) => (k === 'vigor_auth_session' ? storedSession : null),
+        setItem: () => {},
+        removeItem: (k) => {
+          removedKeys.push(k);
+          if (k === 'vigor_auth_session') storedSession = null;
+        },
+      },
+      fetch: async (url, opts) => {
+        fetchCalls.push({ url, headers: opts?.headers || {} });
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [] };
+      },
+    },
+    ['getStoredAuthSession', 'getAuthBearerHeaders', 'getApiAuthHeaders', 'getSupabaseConfig', 'directSupabaseFetch'],
+  );
+
+  // Expired session -> cleared, not sent as Bearer token
+  await ctx.directSupabaseFetch('profiles?select=*');
+  assert.ok(removedKeys.includes('vigor_auth_session'));
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].headers.Authorization, 'Bearer anon-key-123');
+  assert.equal(fetchCalls[0].headers.Authorization.includes('expired-jwt'), false);
+
+  // __AUTH_REQUIRED__ = true without valid session -> rejects cleanly without calling fetch
+  ctx.window.__AUTH_REQUIRED__ = true;
+  await assert.rejects(() => ctx.directSupabaseFetch('profiles?select=*'), /sesi[oó]n|auth/i);
+  assert.equal(fetchCalls.length, 1);
+
+  // Valid session -> sends session access_token
+  storedSession = JSON.stringify({ access_token: 'fresh-jwt', expires_at: futureSec });
+  await ctx.directSupabaseFetch('profiles?select=*');
+  assert.equal(fetchCalls.length, 2);
+  assert.equal(fetchCalls[1].headers.Authorization, 'Bearer fresh-jwt');
+});
+
+test('getAuthApiEndpoint returns null on native Capacitor without CLOUD_API_URL and auth actions report configuration error cleanly', async () => {
+  let fetchCalled = false;
+  let toastArgs = null;
+  const errEl = { textContent: '', classList: { hidden: true, add(c) { if (c === 'hidden') this.hidden = true; }, remove(c) { if (c === 'hidden') this.hidden = false; } } };
+  const btnReg = { disabled: false };
+  const btnDel = { disabled: false };
+
+  const ctx = createScriptHarness(
+    {
+      window: {
+        Capacitor: { isNativePlatform: () => true },
+        location: { protocol: 'capacitor:', origin: 'capacitor://localhost' },
+      },
+      elements: new Map([
+        ['auth-screen-error', errEl],
+        ['btn-auth-register-submit', btnReg],
+        ['btn-account-delete-confirm', btnDel],
+        ['auth-register-name', { value: 'Ana' }],
+        ['auth-register-email', { value: 'ana@test.com' }],
+        ['auth-register-password', { value: 'password123' }],
+        ['auth-register-invite', { value: 'VIP-2026' }],
+      ]),
+      getCloudApiBaseUrl: () => '',
+      getApiAuthHeaders: () => ({ Authorization: 'Bearer jwt' }),
+      showToast: (...args) => { toastArgs = args; },
+      fetch: async () => {
+        fetchCalled = true;
+        return { ok: true, json: async () => ({}) };
+      },
+    },
+    ['getAuthApiEndpoint', 'setAuthScreenError', 'submitInviteRegister', 'confirmDeleteAccount'],
+  );
+
+  assert.equal(ctx.getAuthApiEndpoint('/api/auth/register-invite'), null);
+  await ctx.submitInviteRegister();
+  assert.equal(fetchCalled, false);
+  assert.equal(btnReg.disabled, false);
+  assert.match(errEl.textContent, /CLOUD_API_URL|configur/i);
+
+  await ctx.confirmDeleteAccount();
+  assert.equal(fetchCalled, false);
+  assert.equal(btnDel.disabled, false);
+  assert.ok(toastArgs);
+  assert.match(toastArgs[2], /CLOUD_API_URL|configur/i);
+});
+
+test('resolveNutritionUserKey and applyCloudState never misclassify arbitrary UUIDs ending in "a" as alma', () => {
+  const UUID_ENDING_IN_A = '11111111-1111-4111-8111-11111111111a';
+  const PRIMARY_FACU_ID = '197ab9a4-e3e6-40d3-8b61-55b3da6c1085';
+  const PRIMARY_ALMA_ID = '197ab9a4-e3e6-40d3-8b61-55b3da6c108a';
+
+  const ctx = createScriptHarness(
+    {
+      PRIMARY_FACU_ID,
+      PRIMARY_ALMA_ID,
+      DEFAULT_ROUTINE: [],
+      authProfile: null,
+      currentTheme: 'dark',
+      currentAccentColor: '',
+      routinesList: [],
+      trainingHistory: {},
+      gamification: {
+        facu: { points: 0, streak: 0, freezes: 0, frozenDays: [], achievements: [], lastReset: 0, lastRescuePromptDate: null },
+        alma: { points: 0, streak: 0, freezes: 0, frozenDays: [], achievements: [], lastReset: 0, lastRescuePromptDate: null },
+      },
+      waterState: { facu: 0, alma: 0, facuGoal: 2500, almaGoal: 2000, date: '' },
+      getStoredAuthSession: () => ({ access_token: 'tok', user: { id: UUID_ENDING_IN_A } }),
+      getCloudUserId: () => UUID_ENDING_IN_A,
+      getAlmaUserId: () => PRIMARY_ALMA_ID,
+      getDateKey: () => '2026-12-15',
+      loadActiveRoutineStateFromHistory: () => false,
+      applyNutritionCloudState: () => {},
+      renderAquaFlow: () => {},
+    },
+    ['resolveNutritionUserKey', 'applyCloudState'],
+  );
+
+  assert.equal(ctx.resolveNutritionUserKey(UUID_ENDING_IN_A), 'facu');
+  assert.equal(ctx.resolveNutritionUserKey('alma'), 'alma');
+  assert.equal(ctx.resolveNutritionUserKey(PRIMARY_ALMA_ID), 'alma');
+
+  ctx.applyCloudState({
+    profiles: [{ id: UUID_ENDING_IN_A, display_name: 'Carlos', status: 'active' }],
+    gamification: [{ user_id: UUID_ENDING_IN_A, points: 320, streak: 4 }],
+    water_state: [{ user_id: UUID_ENDING_IN_A, current_water_ml: 1800, goal_ml: 2600, last_updated_date: new Date().toDateString() }],
+  });
+
+  assert.equal(ctx.gamification.facu.points, 320);
+  assert.equal(ctx.gamification.alma.points, 0);
+  assert.equal(ctx.waterState.facu, 1800);
+  assert.equal(ctx.waterState.alma, 0);
+});
+
+test('renderContent, openImageModal, and showExerciseHistory escape untrusted HTML/XSS payloads', async () => {
+  const xssName = `Sentadilla' onclick='alert(1) <img src=x onerror=alert(1)>`;
+  const xssReps = `10<script>alert(1)</script>`;
+  const xssNotes = `Nota <svg onload=alert(1)>`;
+  const xssMuscle = `<b>Cuádriceps</b>`;
+  const listContainer = { innerHTML: '', children: [], appendChild(node) { this.children.push(node); } };
+  const imageModalContent = { innerHTML: '' };
+  const imageModal = { classList: { remove() {}, add() {} }, children: [null, { classList: { remove() {}, add() {} } }] };
+  const histContent = { innerHTML: '' };
+  const histTitle = { textContent: '' };
+  const histModal = { classList: { remove() {}, add() {} } };
+
+  const makeEl = () => ({ textContent: '', innerHTML: '', className: '', style: {}, classList: { remove() {}, add() {} } });
+  const docElements = new Map([
+    ['day-title', makeEl()],
+    ['exercise-count', makeEl()],
+    ['progress-container', makeEl()],
+    ['progress-bar', makeEl()],
+    ['progress-text', makeEl()],
+    ['completion-message', makeEl()],
+    ['exercises-list', listContainer],
+    ['image-modal', imageModal],
+    ['image-modal-content', imageModalContent],
+    ['image-modal-title', makeEl()],
+    ['history-details-modal', histModal],
+    ['hist-modal-title', histTitle],
+    ['hist-modal-content', histContent],
+  ]);
+
+  const ctx = createScriptHarness(
+    {
+      activeTab: 0,
+      whoTrainsToday: 'facu',
+      routinesList: [{ id: 'routine-1', name: 'R1', data: [] }],
+      activeRoutineId: 'routine-1',
+      routineData: [
+        {
+          title: 'Día 1',
+          exercises: [
+            {
+              name: xssName,
+              sets: 1,
+              reps: xssReps,
+              notes: xssNotes,
+              muscles: { primary: [xssMuscle] },
+              image: './assets/exercises/squat.jpg',
+            },
+          ],
+        },
+      ],
+      completedSets: {},
+      setWeights: { '0-0-0': { facu: `<img src=x onerror=alert(1)>`, alma: `<script>x</script>` } },
+      setReps: {},
+      trainingHistory: {},
+      elements: docElements,
+      document: {
+        getElementById(id) {
+          return docElements.get(id) || null;
+        },
+        createElement() {
+          return { className: '', innerHTML: '', appendChild() {}, querySelectorAll: () => [] };
+        },
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      },
+      requestAnimationFrame: (fn) => fn(),
+      setTimeout: (fn) => { fn(); return 1; },
+      parseReps: () => 10,
+      parseRestTime: () => 60,
+      getLastWeight: () => '',
+      getLastReps: () => '',
+      renderTimerCard: () => ({ className: '', innerHTML: '' }),
+      getExerciseImage: (ex) => ex.image,
+      renderTabs: () => {},
+      updateTabStyles: () => {},
+      updateProgress: () => {},
+      updateWeeklyStrip: () => {},
+      safeCreateIcons: () => {},
+    },
+    ['renderContent', 'openImageModal', 'showExerciseHistory'],
+  );
+
+  ctx.renderContent(true);
+  // children[0] is warmupContainer, children[1] is the exercise card, children[2] is resetBtnContainer
+  assert.ok(listContainer.children.length >= 2);
+  const cardHtml = listContainer.children[1].innerHTML;
+  assert.equal(cardHtml.includes('<img src=x onerror=alert(1)>'), false);
+  assert.equal(cardHtml.includes('<script>alert(1)</script>'), false);
+  assert.equal(cardHtml.includes('<svg onload=alert(1)>'), false);
+  assert.equal(cardHtml.includes('<b>Cuádriceps</b>'), false);
+  assert.equal(/showExerciseHistory\s*\(\s*'/.test(cardHtml), false, 'Must not interpolate raw exercise.name into inline JS string');
+  assert.match(cardHtml, /data-exercise-name=/);
+
+  ctx.openImageModal('javascript:alert(1)" onerror="alert(2)', '<img src=x onerror=alert(1)>');
+  assert.equal(imageModalContent.innerHTML.includes('javascript:'), false);
+  assert.equal(imageModalContent.innerHTML.includes('<img src=x'), false);
+
+  ctx.showExerciseHistory(xssName);
+  assert.match(histContent.innerHTML, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.match(histContent.innerHTML, /&lt;script&gt;x&lt;\/script&gt;/);
+  assert.equal(histContent.innerHTML.includes('<img src=x onerror=alert(1)>'), false);
+  assert.equal(histContent.innerHTML.includes('<script>x</script>'), false);
+});
+
+test('initializeRoutines namespaces default routine ID per authenticated user', () => {
+  const stored = new Map();
+  const ctx = createScriptHarness(
+    {
+      DEFAULT_ROUTINE: [{ day: 'Día 1', exercises: [] }],
+      routinesList: [],
+      activeRoutineId: 'routine-1',
+      routineData: [],
+      migrateLegacyData: () => {},
+      getStoredAuthSession: () => ({ access_token: 'tok', user: { id: 'user-uuid-999' } }),
+      localStorage: {
+        getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+        setItem: (k, v) => stored.set(k, String(v)),
+        removeItem: (k) => stored.delete(k),
+      },
+    },
+    ['getDefaultBaseRoutineId', 'initializeRoutines'],
+  );
+
+  ctx.initializeRoutines();
+  assert.equal(ctx.routinesList[0].id, 'routine-user-uuid-999');
+  assert.equal(ctx.activeRoutineId, 'routine-user-uuid-999');
 });

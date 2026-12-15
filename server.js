@@ -19,9 +19,12 @@ function loadEnvFile(filePath) {
 
 loadEnvFile(path.join(__dirname, ".env"));
 
+const { resolveCorsHeaders } = require("./api/_auth");
 const apiStateHandler = require("./api/state");
 const apiAnalyzeFoodHandler = require("./api/analyze-food");
 const apiBarcodeFoodHandler = require("./api/barcode-food");
+const apiAuthRegisterInviteHandler = require("./api/auth/register-invite");
+const apiAuthAccountHandler = require("./api/auth/account");
 
 const rootDir = __dirname;
 const startPort = Number(process.env.PORT) || 3000;
@@ -50,12 +53,10 @@ function openBrowser(url) {
   spawn("xdg-open", [url], { stdio: "ignore", detached: true });
 }
 
-function send(res, status, body, headers = {}) {
+function send(res, status, body, headers = {}, req = null) {
   res.writeHead(status, {
     "Content-Type": "text/plain; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type",
-    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    ...resolveCorsHeaders(req, "GET, POST, OPTIONS"),
     ...headers,
   });
   res.end(body);
@@ -67,6 +68,15 @@ function injectConfig(html) {
     `<script>window.__CLOUD_PORT__ = ${JSON.stringify(String(activePort))};</script></head>`,
   );
 }
+
+const BLOCKED_STATIC_PREFIXES = new Set([
+  "api",
+  "supabase",
+  "tests",
+  "functions",
+  "docs",
+  "openspec",
+]);
 
 const BLOCKED_STATIC_FILES = new Set([
   "server.js",
@@ -82,13 +92,18 @@ function isBlockedStaticPath(pathname, filePath) {
   if (path.basename(filePath).startsWith(".")) return true;
   const relPath = path.relative(rootDir, filePath).replace(/\\/g, "/");
   if (!relPath || relPath.startsWith("..") || path.isAbsolute(relPath)) return true;
-  if (segments[0] === "api" || BLOCKED_STATIC_FILES.has(relPath)) return true;
+  if (BLOCKED_STATIC_PREFIXES.has(segments[0]) || BLOCKED_STATIC_FILES.has(relPath)) return true;
   return false;
 }
 
 function createRequestHandler() {
   return (req, res) => {
-    const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    let url;
+    try {
+      url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    } catch (_) {
+      return send(res, 400, "Bad Request", {}, req);
+    }
 
     if (url.pathname === "/api/analyze-food") {
       return apiAnalyzeFoodHandler(req, res);
@@ -98,29 +113,37 @@ function createRequestHandler() {
       return apiBarcodeFoodHandler(req, res);
     }
 
-    if (req.method === "OPTIONS") {
-      return send(res, 204, "");
+    if (url.pathname === "/api/auth/register-invite") {
+      return apiAuthRegisterInviteHandler(req, res);
+    }
+
+    if (url.pathname === "/api/auth/account") {
+      return apiAuthAccountHandler(req, res);
     }
 
     if (url.pathname === "/api/state") {
       return apiStateHandler(req, res);
     }
 
+    if (req.method === "OPTIONS") {
+      return send(res, 204, "", {}, req);
+    }
+
     let decodedPath;
     try {
       decodedPath = decodeURIComponent(url.pathname);
     } catch (_) {
-      return send(res, 404, "Not found");
+      return send(res, 404, "Not found", {}, req);
     }
 
     const target = decodedPath === "/" ? "/index.html" : path.posix.normalize(decodedPath);
     const filePath = path.resolve(rootDir, "." + (target.startsWith("/") ? target : `/${target}`));
     if (isBlockedStaticPath(target, filePath)) {
-      return send(res, 404, "Not found");
+      return send(res, 404, "Not found", {}, req);
     }
 
     if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
-      return send(res, 404, "Not found");
+      return send(res, 404, "Not found", {}, req);
     }
 
     const ext = path.extname(filePath).toLowerCase();

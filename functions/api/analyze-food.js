@@ -1,6 +1,8 @@
 import nutritionCore from "../../nutrition-core.js";
+import { resolveCorsHeaders, jsonResponse as authJsonResponse, verifyRequestAuth } from "./_auth.js";
 
 const { normalizeNutritionAnalysis } = nutritionCore;
+const CORS_METHODS = "POST, OPTIONS";
 
 const MAX_BODY_BYTES = 6 * 1024 * 1024;
 const MAX_IMAGE_BYTES = Math.floor(4.5 * 1024 * 1024);
@@ -11,20 +13,8 @@ const DATA_URL_PREFIX_RE = /^data:image\/(jpeg|jpg|png|webp);base64,/i;
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const VALID_MODES = new Set(["plate", "label", "text", "refine"]);
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
-function jsonResponse(status, body) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      "Content-Type": "application/json",
-      ...CORS_HEADERS,
-    },
-  });
+function jsonResponse(status, body, request) {
+  return authJsonResponse(status, body, request, CORS_METHODS);
 }
 
 function parseImagePayload(image) {
@@ -336,22 +326,31 @@ function mapNormalizedFailure(normalized) {
 /**
  * Create a Cloudflare Pages Function request handler for POST /api/analyze-food.
  */
-export function createPagesAnalyzeFoodHandler({ fetchImpl, timeoutMs = FETCH_TIMEOUT_MS } = {}) {
+export function createPagesAnalyzeFoodHandler({ fetchImpl, timeoutMs = FETCH_TIMEOUT_MS, authImpl } = {}) {
   return async function handlePost(request, env = {}) {
+    const resolvedFetch = fetchImpl || globalThis.fetch;
+    const auth = await (authImpl || verifyRequestAuth)(request, {
+      env,
+      fetchImpl: resolvedFetch,
+    });
+    if (!auth.ok) {
+      return jsonResponse(auth.status, { errorCode: auth.errorCode, error: auth.error }, request);
+    }
+
     const contentLength = Number(request.headers.get("Content-Length") || 0);
     if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-      return jsonResponse(413, { error: "Imagen demasiado pesada" });
+      return jsonResponse(413, { error: "Imagen demasiado pesada" }, request);
     }
 
     let rawText;
     try {
       rawText = await request.text();
     } catch (_) {
-      return jsonResponse(400, { error: "JSON inválido" });
+      return jsonResponse(400, { error: "JSON inválido" }, request);
     }
 
     if (new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
-      return jsonResponse(413, { error: "Imagen demasiado pesada" });
+      return jsonResponse(413, { error: "Imagen demasiado pesada" }, request);
     }
 
     let body = {};
@@ -359,13 +358,13 @@ export function createPagesAnalyzeFoodHandler({ fetchImpl, timeoutMs = FETCH_TIM
       try {
         body = JSON.parse(rawText);
       } catch (_) {
-        return jsonResponse(400, { error: "JSON inválido" });
+        return jsonResponse(400, { error: "JSON inválido" }, request);
       }
     }
 
     const validated = validateAnalyzeRequest(body);
     if (!validated.ok) {
-      return jsonResponse(validated.status, { error: validated.error });
+      return jsonResponse(validated.status, { error: validated.error }, request);
     }
 
     const geminiApiKey = String(env.GEMINI_API_KEY || "").trim();
@@ -374,12 +373,11 @@ export function createPagesAnalyzeFoodHandler({ fetchImpl, timeoutMs = FETCH_TIM
     if (!geminiApiKey && !openrouterApiKey) {
       return jsonResponse(503, {
         error: "Servicio de análisis nutricional no configurado (falta API key)",
-      });
+      }, request);
     }
 
-    const resolvedFetch = fetchImpl || globalThis.fetch;
     if (typeof resolvedFetch !== "function") {
-      return jsonResponse(500, { error: "Fetch API no disponible" });
+      return jsonResponse(500, { error: "Fetch API no disponible" }, request);
     }
 
     const prompt = buildNutritionPrompt(validated);
@@ -410,11 +408,11 @@ export function createPagesAnalyzeFoodHandler({ fetchImpl, timeoutMs = FETCH_TIM
 
         if (result.ok) {
           if (result.normalized.ok) {
-            return jsonResponse(200, { ...result.normalized.data, provider: "gemini" });
+            return jsonResponse(200, { ...result.normalized.data, provider: "gemini" }, request);
           }
           if (result.normalized.errorCode === "NO_FOOD_DETECTED") {
             const failure = mapNormalizedFailure(result.normalized);
-            return jsonResponse(failure.status, failure.body);
+            return jsonResponse(failure.status, failure.body, request);
           }
           lastFailure = mapNormalizedFailure(result.normalized);
         }
@@ -437,30 +435,30 @@ export function createPagesAnalyzeFoodHandler({ fetchImpl, timeoutMs = FETCH_TIM
 
         if (result.ok) {
           if (result.normalized.ok) {
-            return jsonResponse(200, { ...result.normalized.data, provider: "openrouter" });
+            return jsonResponse(200, { ...result.normalized.data, provider: "openrouter" }, request);
           }
           const failure = mapNormalizedFailure(result.normalized);
-          return jsonResponse(failure.status, failure.body);
+          return jsonResponse(failure.status, failure.body, request);
         }
       } catch (_) {
         // Return lastFailure below.
       }
     }
 
-    return jsonResponse(lastFailure.status, lastFailure.body);
+    return jsonResponse(lastFailure.status, lastFailure.body, request);
   };
 }
 
 const defaultPostHandler = createPagesAnalyzeFoodHandler();
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context) {
+  return new Response(null, { status: 204, headers: resolveCorsHeaders(context?.request, CORS_METHODS) });
 }
 
 export async function onRequestPost(context) {
   return defaultPostHandler(context.request, context.env || {});
 }
 
-export async function onRequest() {
-  return jsonResponse(405, { error: "Método no permitido" });
+export async function onRequest(context) {
+  return jsonResponse(405, { error: "Método no permitido" }, context?.request);
 }
