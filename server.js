@@ -25,6 +25,11 @@ const apiAnalyzeFoodHandler = require("./api/analyze-food");
 const apiBarcodeFoodHandler = require("./api/barcode-food");
 const apiAuthRegisterInviteHandler = require("./api/auth/register-invite");
 const apiAuthAccountHandler = require("./api/auth/account");
+const apiDuoStatusHandler = require("./api/duo/status");
+const apiDuoOnboardingHandler = require("./api/duo/onboarding");
+const apiDuoInviteHandler = require("./api/duo/invite");
+const apiDuoJoinHandler = require("./api/duo/join");
+const apiDuoUnlinkHandler = require("./api/duo/unlink");
 
 const rootDir = __dirname;
 const startPort = Number(process.env.PORT) || 3000;
@@ -119,6 +124,26 @@ function createRequestHandler() {
 
     if (url.pathname === "/api/auth/account") {
       return apiAuthAccountHandler(req, res);
+    }
+
+    if (url.pathname === "/api/duo/status") {
+      return apiDuoStatusHandler(req, res);
+    }
+
+    if (url.pathname === "/api/duo/onboarding") {
+      return apiDuoOnboardingHandler(req, res);
+    }
+
+    if (url.pathname === "/api/duo/invite") {
+      return apiDuoInviteHandler(req, res);
+    }
+
+    if (url.pathname === "/api/duo/join") {
+      return apiDuoJoinHandler(req, res);
+    }
+
+    if (url.pathname === "/api/duo/unlink") {
+      return apiDuoUnlinkHandler(req, res);
     }
 
     if (url.pathname === "/api/state") {

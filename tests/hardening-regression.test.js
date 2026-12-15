@@ -9,6 +9,7 @@ const { EventEmitter } = require('node:events');
 
 const NutritionCore = require('../nutrition-core.js');
 const AuthCore = require('../auth-core.js');
+const DuoCore = require('../duo-core.js');
 const root = path.resolve(__dirname, '..');
 const scriptSource = fs.readFileSync(path.join(root, 'script.js'), 'utf8');
 
@@ -74,6 +75,8 @@ function createScriptHarness(overrides = {}, extraFns = []) {
     getNutritionCoreApi: () => NutritionCore,
     AuthCore: overrides.AuthCore || AuthCore,
     getAuthCoreApi: () => overrides.AuthCore || AuthCore,
+    DuoCore: overrides.DuoCore || DuoCore,
+    getDuoCoreApi: () => overrides.DuoCore || DuoCore,
     getDefaultNutritionGoalForUser: () => ({ ...NutritionCore.DEFAULT_NUTRITION_GOALS, updatedAt: null }),
     getNutritionCloudUserId: (userKey) => (userKey === 'alma' ? 'alma-id' : 'facu-id'),
     resolveNutritionUserKey: (userId) => (String(userId || '').includes('alma') ? 'alma' : 'facu'),
@@ -1372,6 +1375,9 @@ test('resolveNutritionUserKey and applyCloudState never misclassify arbitrary UU
       currentTheme: 'dark',
       currentAccentColor: '',
       routinesList: [],
+      completedSets: {},
+      setWeights: {},
+      setReps: {},
       trainingHistory: {},
       gamification: {
         facu: { points: 0, streak: 0, freezes: 0, frozenDays: [], achievements: [], lastReset: 0, lastRescuePromptDate: null },
@@ -1531,4 +1537,567 @@ test('initializeRoutines namespaces default routine ID per authenticated user', 
   ctx.initializeRoutines();
   assert.equal(ctx.routinesList[0].id, 'routine-user-uuid-999');
   assert.equal(ctx.activeRoutineId, 'routine-user-uuid-999');
+});
+
+function makeMockEl(extra = {}) {
+  const classes = new Set(extra.initialClasses || []);
+  return {
+    textContent: '',
+    innerHTML: '',
+    className: '',
+    style: {},
+    classList: {
+      add: (...cls) => cls.forEach((c) => classes.add(c)),
+      remove: (...cls) => cls.forEach((c) => classes.delete(c)),
+      contains: (c) => classes.has(c),
+      toggle: (c, force) => {
+        if (force === undefined) {
+          if (classes.has(c)) { classes.delete(c); return false; }
+          classes.add(c); return true;
+        }
+        if (force) classes.add(c); else classes.delete(c);
+        return Boolean(force);
+      },
+    },
+    ...extra,
+  };
+}
+
+test('Solo mode and unlinked Duo mode hide #header-who-badge and secondary partner UI cleanly', () => {
+  for (const mode of ['solo', 'duo']) {
+    const headerWhoBadge = makeMockEl();
+    const volPrimaryCard = makeMockEl();
+    const volSecondaryCard = makeMockEl();
+    const volPrimaryLabel = makeMockEl();
+    const waterSecondaryPanel = makeMockEl();
+    const historySecondaryStat = makeMockEl();
+    const historyBothStat = makeMockEl();
+    const nutritionSwitcher = makeMockEl();
+
+    const elements = new Map([
+      ['header-who-badge', headerWhoBadge],
+      ['session-vol-primary-card', volPrimaryCard],
+      ['session-vol-secondary-card', volSecondaryCard],
+      ['session-vol-primary-label', volPrimaryLabel],
+      ['water-panel-secondary', waterSecondaryPanel],
+      ['history-stat-secondary', historySecondaryStat],
+      ['history-stat-both', historyBothStat],
+      ['nutrition-user-switcher', nutritionSwitcher],
+    ]);
+
+    const ctx = createScriptHarness(
+      {
+        elements,
+        authProfile: { id: 'u1', display_name: 'Nico', accent_color: '#0ea5e9', training_mode: mode, onboarding_completed: true },
+        duoState: { training_mode: mode, onboarding_completed: true, partner: null, pending_invite: null },
+        whoTrainsToday: 'both',
+        getStoredAuthSession: () => ({ access_token: 'tok-1', user: { id: 'u1' } }),
+        document: {
+          documentElement: { style: { setProperty() {}, removeProperty() {} } },
+          body: { classList: makeMockEl().classList },
+          getElementById: (id) => elements.get(id) || null,
+          querySelector: (sel) => (sel === '.user-volume-badge.alma' ? volSecondaryCard : sel === '.user-volume-badge.facu' ? volPrimaryCard : null),
+          querySelectorAll: () => [],
+        },
+      },
+      ['isLegacyCompatibilityMode', 'isDuoUIVisible', 'resolveActiveDuoSlots', 'applyDuoModeVisibility'],
+    );
+
+    ctx.applyDuoModeVisibility();
+    assert.equal(headerWhoBadge.classList.contains('hidden'), true, `Expected #header-who-badge hidden in unlinked ${mode}`);
+    assert.equal(volSecondaryCard.classList.contains('hidden'), true, `Expected secondary volume badge hidden in unlinked ${mode}`);
+    assert.equal(waterSecondaryPanel.classList.contains('hidden'), true, `Expected secondary water panel hidden in unlinked ${mode}`);
+    assert.equal(historySecondaryStat.classList.contains('hidden'), true, `Expected secondary history stat hidden in unlinked ${mode}`);
+    assert.equal(historyBothStat.classList.contains('hidden'), true, `Expected both history stat hidden in unlinked ${mode}`);
+    assert.equal(nutritionSwitcher.classList.contains('hidden'), true, `Expected nutrition switcher hidden in unlinked ${mode}`);
+    assert.equal(volPrimaryLabel.textContent, 'Nico: ');
+    assert.equal(ctx.whoTrainsToday, 'facu');
+  }
+});
+
+test('Active Duo mode resolves dynamic partner slots Nico and Sofi with custom accents instead of Facu/Alma', () => {
+  const headerWhoBadge = makeMockEl({ initialClasses: ['hidden'] });
+  const volPrimaryLabel = makeMockEl();
+  const volSecondaryLabel = makeMockEl();
+  const volSecondaryCard = makeMockEl({ initialClasses: ['hidden'] });
+  const waterPrimaryName = makeMockEl();
+  const waterSecondaryName = makeMockEl();
+  const cssVars = new Map();
+
+  const elements = new Map([
+    ['header-who-badge', headerWhoBadge],
+    ['session-vol-primary-label', volPrimaryLabel],
+    ['session-vol-secondary-label', volSecondaryLabel],
+    ['session-vol-secondary-card', volSecondaryCard],
+    ['water-panel-primary-name', waterPrimaryName],
+    ['water-panel-secondary-name', waterSecondaryName],
+  ]);
+
+  const ctx = createScriptHarness(
+    {
+      elements,
+      authProfile: { id: 'u1', display_name: 'Nico', accent_color: '#0ea5e9', training_mode: 'duo', onboarding_completed: true },
+      duoState: {
+        training_mode: 'duo',
+        onboarding_completed: true,
+        partner: { id: 'u2', display_name: 'Sofi', accent_color: '#5F7A61', weight_unit: 'kg', training_mode: 'duo' },
+        pending_invite: null,
+      },
+      whoTrainsToday: 'both',
+      getStoredAuthSession: () => ({ access_token: 'tok-1', user: { id: 'u1' } }),
+      document: {
+        documentElement: { style: { setProperty: (k, v) => cssVars.set(k, v), removeProperty() {} } },
+        body: { classList: makeMockEl().classList },
+        getElementById: (id) => elements.get(id) || null,
+        querySelector: (sel) => (sel === '.user-volume-badge.alma' ? volSecondaryCard : null),
+        querySelectorAll: () => [],
+      },
+    },
+    ['isLegacyCompatibilityMode', 'isDuoUIVisible', 'resolveActiveDuoSlots', 'applyDuoModeVisibility'],
+  );
+
+  const slots = ctx.resolveActiveDuoSlots();
+  assert.equal(slots.primary.label, 'Nico');
+  assert.equal(slots.primary.accent, '#0ea5e9');
+  assert.equal(slots.secondary.label, 'Sofi');
+  assert.equal(slots.secondary.accent, '#5F7A61');
+
+  ctx.applyDuoModeVisibility();
+  assert.equal(headerWhoBadge.classList.contains('hidden'), false);
+  assert.equal(volSecondaryCard.classList.contains('hidden'), false);
+  assert.equal(volPrimaryLabel.textContent, 'Nico: ');
+  assert.equal(volSecondaryLabel.textContent, 'Sofi: ');
+  assert.equal(waterPrimaryName.textContent, 'Nico');
+  assert.equal(waterSecondaryName.textContent, 'Sofi');
+  assert.equal(cssVars.get('--accent-facu'), '#0ea5e9');
+  assert.equal(cssVars.get('--accent-alma'), '#5F7A61');
+});
+
+test('Legacy compatibility preserves Facu/Alma fallback slots and historical facu_trained/alma_trained aggregation when unauthenticated', () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const dateKey = `${year}-${String(month).padStart(2, '0')}-05`;
+
+  const statAlma = makeMockEl();
+  const statFacu = makeMockEl();
+  const statBoth = makeMockEl();
+  const statTotal = makeMockEl();
+  const elements = new Map([
+    ['stat-alma', statAlma],
+    ['stat-facu', statFacu],
+    ['stat-both', statBoth],
+    ['stat-total', statTotal],
+  ]);
+
+  const ctx = createScriptHarness(
+    {
+      elements,
+      PRIMARY_FACU_ID: '197ab9a4-e3e6-40d3-8b61-55b3da6c1085',
+      PRIMARY_ALMA_ID: '197ab9a4-e3e6-40d3-8b61-55b3da6c108a',
+      DEFAULT_ROUTINE: [],
+      authProfile: null,
+      duoState: { training_mode: 'solo', onboarding_completed: true, partner: null, pending_invite: null },
+      currentTheme: 'dark',
+      currentAccentColor: '',
+      routinesList: [],
+      completedSets: {},
+      setWeights: {},
+      setReps: {},
+      trainingHistory: {},
+      calendarYear: year,
+      calendarMonth: month - 1,
+      gamification: {
+        facu: { points: 0, streak: 0, freezes: 0, frozenDays: [], achievements: [], lastReset: 0, lastRescuePromptDate: null },
+        alma: { points: 0, streak: 0, freezes: 0, frozenDays: [], achievements: [], lastReset: 0, lastRescuePromptDate: null },
+      },
+      waterState: { facu: 0, alma: 0, facuGoal: 2500, almaGoal: 2000, date: '' },
+      getStoredAuthSession: () => null,
+      getCloudUserId: () => '197ab9a4-e3e6-40d3-8b61-55b3da6c1085',
+      getAlmaUserId: () => '197ab9a4-e3e6-40d3-8b61-55b3da6c108a',
+      getDateKey: () => dateKey,
+      loadActiveRoutineStateFromHistory: () => false,
+      applyNutritionCloudState: () => {},
+      renderAquaFlow: () => {},
+    },
+    ['isLegacyCompatibilityMode', 'resolveActiveDuoSlots', 'applyCloudState', 'updateStats'],
+  );
+
+  assert.equal(ctx.isLegacyCompatibilityMode(), true);
+  const slots = ctx.resolveActiveDuoSlots();
+  assert.equal(slots.primary.label, 'Facu');
+  assert.equal(slots.secondary.label, 'Alma');
+
+  ctx.applyCloudState({
+    profiles: [
+      { id: '197ab9a4-e3e6-40d3-8b61-55b3da6c1085', display_name: 'Facu' },
+      { id: '197ab9a4-e3e6-40d3-8b61-55b3da6c108a', display_name: 'Alma' },
+    ],
+    training_history: [
+      { user_id: '197ab9a4-e3e6-40d3-8b61-55b3da6c1085', date_key: dateKey, facu_trained: true, alma_trained: true },
+    ],
+  });
+
+  ctx.updateStats();
+  assert.match(statFacu.innerHTML, /^1\s/);
+  assert.match(statAlma.innerHTML, /^1\s/);
+  assert.match(statBoth.innerHTML, /^1\s/);
+  assert.match(statTotal.innerHTML, /^1\s/);
+});
+
+test('shouldPresentOnboarding delegates accurately to DuoCore.shouldShowOnboarding', () => {
+  let seenArgs = null;
+  const spyDuoCore = {
+    ...DuoCore,
+    shouldShowOnboarding(profile, session) {
+      seenArgs = { profile, session };
+      return DuoCore.shouldShowOnboarding(profile, session);
+    },
+  };
+
+  const ctxPending = createScriptHarness(
+    {
+      DuoCore: spyDuoCore,
+      authProfile: { id: 'u1', onboarding_completed: false },
+      duoState: { training_mode: 'solo', onboarding_completed: false, partner: null, pending_invite: null },
+      getStoredAuthSession: () => ({ access_token: 'jwt-123', user: { id: 'u1' } }),
+    },
+    ['shouldPresentOnboarding'],
+  );
+
+  assert.equal(ctxPending.shouldPresentOnboarding(), true);
+  assert.equal(seenArgs.profile.onboarding_completed, false);
+  assert.equal(seenArgs.session.access_token, 'jwt-123');
+
+  const ctxCompleted = createScriptHarness(
+    {
+      DuoCore: spyDuoCore,
+      authProfile: { id: 'u1', onboarding_completed: true },
+      duoState: { training_mode: 'solo', onboarding_completed: true, partner: null, pending_invite: null },
+      getStoredAuthSession: () => ({ access_token: 'jwt-123', user: { id: 'u1' } }),
+    },
+    ['shouldPresentOnboarding'],
+  );
+  assert.equal(ctxCompleted.shouldPresentOnboarding(), false);
+
+  const ctxGuest = createScriptHarness(
+    {
+      DuoCore: spyDuoCore,
+      authProfile: { id: 'u1', onboarding_completed: false },
+      getStoredAuthSession: () => null,
+    },
+    ['shouldPresentOnboarding'],
+  );
+  assert.equal(ctxGuest.shouldPresentOnboarding(), false);
+});
+
+test('buildCloudPayload excludes read-only partner routines and applyCloudState keeps activeRoutineId self-owned', () => {
+  const SELF_ID = '11111111-1111-4111-8111-111111111111';
+  const PARTNER_ID = '22222222-2222-4222-8222-222222222222';
+  const stored = new Map();
+
+  const ctx = createScriptHarness(
+    {
+      PRIMARY_FACU_ID: '197ab9a4-e3e6-40d3-8b61-55b3da6c1085',
+      PRIMARY_ALMA_ID: '197ab9a4-e3e6-40d3-8b61-55b3da6c108a',
+      DEFAULT_ROUTINE: [{ day: 'Lunes', title: 'Base', exercises: [] }],
+      currentTheme: 'dark',
+      currentAccentColor: '#10b981',
+      authProfile: { id: SELF_ID, display_name: 'Nico', training_mode: 'duo', onboarding_completed: true },
+      duoState: { training_mode: 'duo', onboarding_completed: true, partner: { id: PARTNER_ID, display_name: 'Sofi' }, pending_invite: null },
+      routinesList: [
+        { id: 'routine-self', userId: SELF_ID, name: 'Mi Rutina', isBase: true, data: [{ day: 'Lunes', title: 'Push', exercises: [] }] },
+        { id: 'routine-partner', userId: PARTNER_ID, name: 'Rutina Sofi', isBase: false, data: [{ day: 'Martes', title: 'Glúteo', exercises: [] }] },
+      ],
+      activeRoutineId: 'routine-self',
+      routineData: [{ day: 'Lunes', title: 'Push', exercises: [] }],
+      trainingHistory: {},
+      gamification: { facu: { points: 10 }, alma: { points: 0 } },
+      waterState: { facu: 500, facuGoal: 2500, date: '2026-12-15' },
+      getStoredAuthSession: () => ({ access_token: 'tok', user: { id: SELF_ID } }),
+      getCloudUserId: () => SELF_ID,
+      getAlmaUserId: () => PARTNER_ID,
+      getDateKey: () => '2026-12-15',
+      loadActiveRoutineStateFromHistory: () => false,
+      applyNutritionCloudState: () => {},
+      renderAquaFlow: () => {},
+      buildRoutineTablesFromData: (routineId) => ({
+        days: [{ id: `day-${routineId}`, routine_id: routineId, day_index: 0 }],
+        exercises: [{ id: `ex-${routineId}`, routine_day_id: `day-${routineId}`, name: 'Squat' }],
+      }),
+      localStorage: {
+        getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+        setItem: (k, v) => stored.set(k, String(v)),
+        removeItem: (k) => stored.delete(k),
+      },
+    },
+    ['buildCloudPayload', 'applyCloudState'],
+  );
+
+  const payload = ctx.buildCloudPayload();
+  assert.equal(payload.routines.length, 1);
+  assert.equal(payload.routines[0].id, 'routine-self');
+  assert.equal(payload.routines[0].user_id, SELF_ID);
+  assert.equal(payload.routine_days.every((d) => d.routine_id === 'routine-self'), true);
+  assert.equal(payload.routine_exercises.every((e) => e.routine_day_id === 'day-routine-self'), true);
+
+  // applyCloudState must not switch activeRoutineId to partner's active routine
+  ctx.applyCloudState({
+    profiles: [{ id: SELF_ID, display_name: 'Nico', status: 'active' }],
+    routines: [
+      { id: 'routine-partner', user_id: PARTNER_ID, name: 'Rutina Sofi', is_base: false, is_active: true, data: [{ day: 'Martes', title: 'Glúteo', exercises: [] }] },
+      { id: 'routine-self', user_id: SELF_ID, name: 'Mi Rutina', is_base: true, is_active: false, data: [{ day: 'Lunes', title: 'Push', exercises: [] }] },
+    ],
+  });
+  assert.equal(ctx.activeRoutineId, 'routine-self');
+});
+
+test('applyCloudState maps partner self .facu weights/completed_sets to secondary .alma slot without inverting self .facu (including PRIMARY_FACU_ID)', () => {
+  const SELF_ID = '197ab9a4-e3e6-40d3-8b61-55b3da6c108a'; // e.g. Alma authenticated
+  const PARTNER_ID = '197ab9a4-e3e6-40d3-8b61-55b3da6c1085'; // Partner is PRIMARY_FACU_ID
+  const dateKey = '2026-12-15';
+
+  const ctx = createScriptHarness(
+    {
+      PRIMARY_FACU_ID: '197ab9a4-e3e6-40d3-8b61-55b3da6c1085',
+      PRIMARY_ALMA_ID: '197ab9a4-e3e6-40d3-8b61-55b3da6c108a',
+      DEFAULT_ROUTINE: [],
+      authProfile: { id: SELF_ID, display_name: 'Alma', training_mode: 'duo' },
+      duoState: { training_mode: 'duo', onboarding_completed: true, partner: { id: PARTNER_ID, display_name: 'Facu' }, pending_invite: null },
+      currentTheme: 'dark',
+      currentAccentColor: '',
+      routinesList: [],
+      completedSets: {},
+      setWeights: {},
+      setReps: {},
+      trainingHistory: {},
+      gamification: { facu: { points: 0 }, alma: { points: 0 } },
+      waterState: { facu: 0, alma: 0, facuGoal: 2500, almaGoal: 2000, date: '' },
+      getStoredAuthSession: () => ({ access_token: 'tok', user: { id: SELF_ID } }),
+      getCloudUserId: () => SELF_ID,
+      getAlmaUserId: () => PARTNER_ID,
+      getDateKey: () => dateKey,
+      loadActiveRoutineStateFromHistory: () => false,
+      applyNutritionCloudState: () => {},
+      renderAquaFlow: () => {},
+    },
+    ['applyCloudState'],
+  );
+
+  // Case 1: Partner row arrives FIRST & alone for dateKey-only-partner, AND both rows for dateKey
+  ctx.applyCloudState({
+    profiles: [{ id: SELF_ID, display_name: 'Alma', status: 'active' }],
+    training_history: [
+      {
+        user_id: PARTNER_ID,
+        date_key: '2026-12-14',
+        facu_trained: true,
+        alma_trained: false,
+        weights: { '0-0-0': { facu: '100', alma: '' }, '0-0-0_ts': { facu: 2000, alma: 0 } },
+        completed_sets: { '0-0-0': { facu: true, alma: false }, '0-0-0_ts': { facu: 2000, alma: 0 } },
+      },
+      {
+        user_id: PARTNER_ID,
+        date_key: dateKey,
+        facu_trained: true,
+        alma_trained: false,
+        weights: { '0-0-0': { facu: '120', alma: '' }, '0-0-0_ts': { facu: 3000, alma: 0 } },
+        completed_sets: { '0-0-0': { facu: true, alma: false }, '0-0-0_ts': { facu: 3000, alma: 0 } },
+      },
+      {
+        user_id: SELF_ID,
+        date_key: dateKey,
+        facu_trained: true,
+        alma_trained: false,
+        weights: { '0-0-0': { facu: '55', alma: '' }, '0-0-0_ts': { facu: 1000, alma: 0 } },
+        completed_sets: { '0-0-0': { facu: true, alma: false }, '0-0-0_ts': { facu: 1000, alma: 0 } },
+      },
+    ],
+  });
+
+  // Partner-only day must populate .alma (secondary), NOT .facu (self)
+  assert.equal(ctx.trainingHistory['2026-12-14'].facu, false);
+  assert.equal(ctx.trainingHistory['2026-12-14'].alma, true);
+  assert.equal(ctx.trainingHistory['2026-12-14'].weights['0-0-0'].facu, '');
+  assert.equal(ctx.trainingHistory['2026-12-14'].weights['0-0-0'].alma, '100');
+  assert.equal(ctx.trainingHistory['2026-12-14'].completed_sets['0-0-0'].facu, false);
+  assert.equal(ctx.trainingHistory['2026-12-14'].completed_sets['0-0-0'].alma, true);
+
+  // Both rows day: self .facu ('55') preserved even with older ts than partner ('120' -> .alma)
+  assert.equal(ctx.trainingHistory[dateKey].facu, true);
+  assert.equal(ctx.trainingHistory[dateKey].alma, true);
+  assert.equal(ctx.trainingHistory[dateKey].weights['0-0-0'].facu, '55');
+  assert.equal(ctx.trainingHistory[dateKey].weights['0-0-0'].alma, '120');
+});
+
+test('refreshDuoStatus triggers syncFromCloud when partner id changes', async () => {
+  let syncCalls = 0;
+  const ctx = createScriptHarness(
+    {
+      duoState: { training_mode: 'solo', onboarding_completed: true, partner: null, pending_invite: null },
+      authProfile: { id: 'u1', training_mode: 'solo', onboarding_completed: true },
+      isLegacyCompatibilityMode: () => false,
+      getDuoApiEndpoint: (p) => `https://api.test${p}`,
+      getApiAuthHeaders: () => ({ Authorization: 'Bearer jwt' }),
+      applyDuoModeVisibility: () => {},
+      renderAccountSettingsModal: () => {},
+      shouldPresentOnboarding: () => false,
+      updateGamificationUI: () => {},
+      renderAquaFlow: () => {},
+      renderContent: () => {},
+      renderCalendar: () => {},
+      syncFromCloud: async () => { syncCalls += 1; return true; },
+      fetch: async () => ({
+        ok: true,
+        json: async () => ({
+          training_mode: 'duo',
+          onboarding_completed: true,
+          partner: { id: 'u2', display_name: 'Sofi', accent_color: '#5F7A61', weight_unit: 'kg', training_mode: 'duo' },
+          pending_invite: null,
+        }),
+      }),
+    },
+    ['refreshDuoStatus'],
+  );
+
+  await ctx.refreshDuoStatus();
+  assert.equal(syncCalls, 1, 'Expected refreshDuoStatus to trigger syncFromCloud when partner changes');
+});
+
+test('renderTabs and createMiniTimerBubble escape HTML/XSS and dynamic labels replace hardcoded Facu/Alma in Solo & Duo UI/Coach', () => {
+  const tabsContainer = { innerHTML: '', children: [], appendChild(n) { this.children.push(n); } };
+  const createdEls = [];
+  const toastCalls = [];
+  const dayModalTitle = makeMockEl();
+  const dayModalStatus = makeMockEl();
+  const dayModal = makeMockEl({ initialClasses: ['hidden'] });
+  const timerExName = makeMockEl();
+  const achIcon = { setAttribute() {} };
+  const achUserName = makeMockEl();
+  const achModal = makeMockEl({ initialClasses: ['hidden'] });
+  const achContent = makeMockEl();
+  const achCard = makeMockEl();
+  const achGlow = makeMockEl();
+  const achIconBg = makeMockEl();
+  const achTier = makeMockEl();
+  const achTitle = makeMockEl();
+  const achDesc = makeMockEl();
+  const achBtn = makeMockEl();
+
+  const elements = new Map([
+    ['tabs-container', tabsContainer],
+    ['day-modal-title', dayModalTitle],
+    ['day-modal-status', dayModalStatus],
+    ['day-modal', dayModal],
+    ['timer-exercise-name', timerExName],
+    ['achievement-modal', achModal],
+    ['achievement-modal-content', achContent],
+    ['achievement-modal-card', achCard],
+    ['achievement-modal-glow', achGlow],
+    ['achievement-modal-icon-bg', achIconBg],
+    ['achievement-modal-icon', achIcon],
+    ['achievement-modal-tier', achTier],
+    ['achievement-modal-title', achTitle],
+    ['achievement-modal-desc', achDesc],
+    ['achievement-modal-user', achUserName],
+    ['achievement-modal-btn', achBtn],
+  ]);
+
+  const ctx = createScriptHarness(
+    {
+      elements,
+      activeTab: 0,
+      selectedDateKey: '2026-12-15',
+      routineData: [{ day: 'Lunes<img src=x onerror=alert(1)>', title: 'Push<script>alert(1)</script>', exercises: [] }],
+      trainingHistory: { '2026-12-15': { facu: true, alma: false } },
+      waterState: { facu: 500, alma: 0, facuGoal: 2500, almaGoal: 2000, history: [] },
+      authProfile: { id: 'u1', display_name: 'Nico', accent_color: '#0ea5e9', training_mode: 'solo', onboarding_completed: true },
+      duoState: { training_mode: 'solo', onboarding_completed: true, partner: null, pending_invite: null },
+      getStoredAuthSession: () => ({ access_token: 'tok-1', user: { id: 'u1' } }),
+      saveWaterState: () => {},
+      renderAquaFlow: () => {},
+      renderWaterHistory: () => {},
+      updateGamificationUI: () => {},
+      saveToCloud: () => {},
+      closeDayModal: () => {},
+      renderCalendar: () => {},
+      updateStats: () => {},
+      showToast: (...args) => toastCalls.push(args),
+      document: {
+        getElementById: (id) => elements.get(id) || null,
+        createElement: () => {
+          const el = { className: '', innerHTML: '', onclick: null };
+          createdEls.push(el);
+          return el;
+        },
+      },
+      setTimeout: (fn) => { fn(); return 1; },
+    },
+    [
+      'isLegacyCompatibilityMode',
+      'isDuoUIVisible',
+      'resolveActiveDuoSlots',
+      'resolveTimerUserLabel',
+      'renderTabs',
+      'createMiniTimerBubble',
+      'resetDay',
+      'toggleDayModal',
+      'setDayTraining',
+      'showAchievementModal',
+      'buildAICoachWelcomeMessage',
+      'buildAICoachSystemPrompt',
+    ],
+  );
+
+  // 1. XSS escaping in renderTabs & createMiniTimerBubble
+  ctx.renderTabs();
+  const tabHtml = tabsContainer.children[0].innerHTML;
+  assert.equal(tabHtml.includes('<img src=x onerror=alert(1)>'), false);
+  assert.equal(tabHtml.includes('<script>alert(1)</script>'), false);
+  assert.match(tabHtml, /&lt;img src=x/);
+  assert.match(tabHtml, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+
+  const bubble = ctx.createMiniTimerBubble('facu', { currentSeconds: 45, exerciseName: '<svg onload=alert(1)>', isStopwatch: false });
+  assert.equal(bubble.innerHTML.includes('<svg onload=alert(1)>'), false);
+  assert.match(bubble.innerHTML, /&lt;svg onload=alert\(1\)&gt;/);
+
+  // 2. Dynamic labels in Solo mode ("Nico", never "Facu" or "Alma")
+  ctx.resetDay('facu');
+  assert.match(toastCalls[toastCalls.length - 1][2], /Nico/);
+  assert.equal(/Facu|Alma/i.test(toastCalls[toastCalls.length - 1][2]), false);
+
+  ctx.toggleDayModal('2026-12-15');
+  assert.match(dayModalStatus.innerHTML, /Nico/);
+  assert.equal(/Facu|Alma/i.test(dayModalStatus.innerHTML), false);
+
+  ctx.setDayTraining('facu');
+  assert.match(toastCalls[toastCalls.length - 1][2], /Nico/);
+  assert.equal(/Facu|Alma/i.test(toastCalls[toastCalls.length - 1][2]), false);
+
+  ctx.showAchievementModal({ icon: 'trophy', tier: 'Común', title: 'Test', desc: 'Desc' }, 'facu');
+  assert.match(achUserName.innerHTML, /Nico/);
+  assert.equal(/Facu|Alma/i.test(achUserName.innerHTML), false);
+
+  const soloWelcome = ctx.buildAICoachWelcomeMessage();
+  const soloPrompt = ctx.buildAICoachSystemPrompt();
+  assert.match(soloWelcome, /Nico/);
+  assert.equal(/Facu|Alma|novia|Ing\. Rodriguez/i.test(soloWelcome), false);
+  assert.match(soloPrompt, /Nico/);
+  assert.equal(/Facu|Alma|novia|Ing\. Rodriguez/i.test(soloPrompt), false);
+
+  // 3. Active Duo mode ("Nico" & "Sofi")
+  ctx.duoState = {
+    training_mode: 'duo',
+    onboarding_completed: true,
+    partner: { id: 'u2', display_name: 'Sofi', accent_color: '#5F7A61', training_mode: 'duo' },
+    pending_invite: null,
+  };
+  const duoWelcome = ctx.buildAICoachWelcomeMessage();
+  const duoPrompt = ctx.buildAICoachSystemPrompt();
+  assert.match(duoWelcome, /Nico/);
+  assert.match(duoWelcome, /Sofi/);
+  assert.equal(/Facu|Alma/i.test(duoWelcome), false);
+  assert.match(duoPrompt, /Nico/);
+  assert.match(duoPrompt, /Sofi/);
+  assert.equal(/Facu|Alma/i.test(duoPrompt), false);
 });

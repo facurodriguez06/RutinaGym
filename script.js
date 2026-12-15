@@ -490,34 +490,74 @@ function updateThemeColor() {
 }
 
 function updateWhoTrainsUI() {
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+  const slots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+  const primaryLabel = slots?.primary?.label || "Facu";
+  const secondaryLabel = slots?.secondary?.label || "Alma";
+
   const headerLabel = document.getElementById("header-who-label");
   const headerBadge = document.getElementById("header-who-badge");
   if (headerLabel && headerBadge) {
-    if (whoTrainsToday === "facu") {
-      headerLabel.textContent = "Facu";
-      headerBadge.className = "flex items-center gap-1.5 px-2.5 py-1 bg-slate-950 border-2 border-[var(--accent-facu)] rounded-lg text-xs font-mono font-black uppercase text-[var(--accent-facu)] shadow-[2px_2px_0px_#000]";
-    } else if (whoTrainsToday === "alma") {
-      headerLabel.textContent = "Alma";
-      headerBadge.className = "flex items-center gap-1.5 px-2.5 py-1 bg-slate-950 border-2 border-[var(--accent-alma)] rounded-lg text-xs font-mono font-black uppercase text-[var(--accent-alma)] shadow-[2px_2px_0px_#000]";
+    if (!showDuo) {
+      headerBadge.classList.add("hidden");
+      headerBadge.style.display = "none";
     } else {
-      headerLabel.textContent = "Ambos";
-      headerBadge.className = "flex items-center gap-1.5 px-2.5 py-1 bg-slate-950 border-2 border-[var(--accent-vigor)] rounded-lg text-xs font-mono font-black uppercase text-[var(--accent-vigor)] shadow-[2px_2px_0px_#000]";
+      headerBadge.classList.remove("hidden");
+      headerBadge.style.display = "flex";
+      if (whoTrainsToday === "facu") {
+        headerLabel.textContent = primaryLabel;
+        headerBadge.className = "flex items-center gap-1.5 px-2.5 py-1 bg-slate-950 border-2 border-[var(--accent-facu)] rounded-lg text-xs font-mono font-black uppercase text-[var(--accent-facu)] shadow-[2px_2px_0px_#000]";
+      } else if (whoTrainsToday === "alma") {
+        headerLabel.textContent = secondaryLabel;
+        headerBadge.className = "flex items-center gap-1.5 px-2.5 py-1 bg-slate-950 border-2 border-[var(--accent-alma)] rounded-lg text-xs font-mono font-black uppercase text-[var(--accent-alma)] shadow-[2px_2px_0px_#000]";
+      } else {
+        headerLabel.textContent = "Ambos";
+        headerBadge.className = "flex items-center gap-1.5 px-2.5 py-1 bg-slate-950 border-2 border-[var(--accent-vigor)] rounded-lg text-xs font-mono font-black uppercase text-[var(--accent-vigor)] shadow-[2px_2px_0px_#000]";
+      }
     }
   }
 
-  const volFacuBadge = document.querySelector(".user-volume-badge.facu");
-  const volAlmaBadge = document.querySelector(".user-volume-badge.alma");
+  const volFacuBadge = document.getElementById("session-vol-primary-card") || document.querySelector(".user-volume-badge.facu");
+  const volAlmaBadge = document.getElementById("session-vol-secondary-card") || document.querySelector(".user-volume-badge.alma");
   if (volFacuBadge) {
-    volFacuBadge.style.display = whoTrainsToday === "alma" ? "none" : "inline-flex";
+    const hidePrimary = showDuo && whoTrainsToday === "alma";
+    volFacuBadge.classList.toggle("hidden", hidePrimary);
+    volFacuBadge.style.display = hidePrimary ? "none" : "inline-flex";
   }
   if (volAlmaBadge) {
-    volAlmaBadge.style.display = whoTrainsToday === "facu" ? "none" : "inline-flex";
+    const hideSecondary = !showDuo || whoTrainsToday === "facu";
+    volAlmaBadge.classList.toggle("hidden", hideSecondary);
+    volAlmaBadge.style.display = hideSecondary ? "none" : "inline-flex";
   }
 }
 
 function checkPromptWhoTrainsToday() {
-  // Gatekeeper: Always require user to pick who trains upon launching the web app
-  if (!sessionTraineeSelected) {
+  if (typeof applyDuoModeVisibility === "function") {
+    applyDuoModeVisibility();
+  }
+  const onboardingNeeded = typeof shouldPresentOnboarding === "function" && shouldPresentOnboarding();
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+
+  if (onboardingNeeded) {
+    const appContent = document.getElementById("app-content");
+    if (appContent) {
+      appContent.classList.remove("hidden");
+      appContent.classList.add("flex");
+    }
+    if (typeof openOnboardingModal === "function") {
+      openOnboardingModal();
+    }
+  } else if (!showDuo) {
+    whoTrainsToday = "facu";
+    sessionTraineeSelected = true;
+    const appContent = document.getElementById("app-content");
+    if (appContent) {
+      appContent.classList.remove("hidden");
+      appContent.classList.add("flex");
+    }
+  } else if (!sessionTraineeSelected) {
     openWhoTrainsModal();
   } else {
     const appContent = document.getElementById("app-content");
@@ -665,6 +705,34 @@ function initializeRoutines() {
 const PRIMARY_FACU_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c1085";
 const PRIMARY_ALMA_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c108a";
 
+let duoState = {
+  training_mode: "solo",
+  onboarding_completed: true,
+  partner: null,
+  pending_invite: null,
+};
+
+function hydrateDuoStateFromStorage() {
+  if (typeof localStorage === "undefined" || typeof localStorage.getItem !== "function") {
+    return duoState;
+  }
+  try {
+    const cachedDuo = localStorage.getItem("vigor_duo_state");
+    if (cachedDuo) {
+      const parsedDuo = JSON.parse(cachedDuo);
+      if (parsedDuo && typeof parsedDuo === "object") {
+        duoState = {
+          training_mode: parsedDuo.training_mode === "duo" ? "duo" : "solo",
+          onboarding_completed: parsedDuo.onboarding_completed !== undefined ? Boolean(parsedDuo.onboarding_completed) : true,
+          partner: parsedDuo.partner || null,
+          pending_invite: parsedDuo.pending_invite || null,
+        };
+      }
+    }
+  } catch (_) {}
+  return duoState;
+}
+
 const SUPABASE_DEFAULT_URL = "https://gyocrhodtttlmgkszpeh.supabase.co";
 
 function getSupabaseConfig() {
@@ -795,7 +863,7 @@ const cloudAdapter = {
     // 2. Fallback to proxy endpoint if available
     try {
       const customUrl = getCloudApiBaseUrl();
-      const endpoint = customUrl
+      const baseEndpoint = customUrl
         ? `${customUrl.replace(/\/+$/, "")}/api/state`
         : window.__CLOUD_API_URL__
         ? `${window.__CLOUD_API_URL__}/api/state`
@@ -803,7 +871,22 @@ const cloudAdapter = {
         ? `${window.location.origin}/api/state`
         : null;
 
-      if (endpoint) {
+      if (baseEndpoint) {
+        const duoCore = typeof getDuoCoreApi === "function" ? getDuoCoreApi() : null;
+        const legacy = typeof isLegacyCompatibilityMode === "function" ? isLegacyCompatibilityMode() : true;
+        const activeDuoPartnerId =
+          !legacy &&
+          typeof duoState !== "undefined" &&
+          duoState?.partner?.id &&
+          (duoCore && typeof duoCore.shouldShowDuoUI === "function"
+            ? duoCore.shouldShowDuoUI({ isLegacyMode: legacy, training_mode: duoState.training_mode, partner: duoState.partner })
+            : duoState.training_mode === "duo")
+            ? duoState.partner.id
+            : null;
+        const endpoint = activeDuoPartnerId
+          ? `${baseEndpoint}?partner_id=${encodeURIComponent(activeDuoPartnerId)}`
+          : baseEndpoint;
+
         const response = await fetch(endpoint, {
           method: "GET",
           headers: {
@@ -934,13 +1017,28 @@ const cloudAdapter = {
         : null;
 
       if (endpoint) {
+        const duoCore = typeof getDuoCoreApi === "function" ? getDuoCoreApi() : null;
+        const legacy = typeof isLegacyCompatibilityMode === "function" ? isLegacyCompatibilityMode() : true;
+        const activeDuoPartnerId =
+          !legacy &&
+          typeof duoState !== "undefined" &&
+          duoState?.partner?.id &&
+          (duoCore && typeof duoCore.shouldShowDuoUI === "function"
+            ? duoCore.shouldShowDuoUI({ isLegacyMode: legacy, training_mode: duoState.training_mode, partner: duoState.partner })
+            : duoState.training_mode === "duo")
+            ? duoState.partner.id
+            : null;
+        const postBody = activeDuoPartnerId
+          ? { action: "save", partner_id: activeDuoPartnerId, payload }
+          : { action: "save", payload };
+
         const response = await fetch(endpoint, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
           },
-          body: JSON.stringify({ action: "save", payload }),
+          body: JSON.stringify(postBody),
         });
         return response.ok;
       }
@@ -982,16 +1080,25 @@ function buildCloudPayload() {
         },
       ];
 
-  const routines = (routinesList || []).map((routine) => ({
+  // Only upsert self-owned routines so Direct Supabase never attempts writes on read-only partner routines (42501)
+  const ownRoutinesList = (routinesList || []).filter((routine) => {
+    const ownerId = routine?.user_id || routine?.userId;
+    if (authedUid && ownerId && String(ownerId) !== authedUid) {
+      return false;
+    }
+    return true;
+  });
+
+  const routines = ownRoutinesList.map((routine) => ({
     id: routine.id,
-    user_id: getCloudUserId(),
+    user_id: routine.userId || routine.user_id || getCloudUserId(),
     name: routine.name,
     is_base: !!routine.isBase,
     is_active: routine.id === activeRoutineId,
     source: routine.isBase ? "base" : "ai",
   }));
 
-  const routineTables = (routinesList || []).flatMap((routine) => {
+  const routineTables = ownRoutinesList.flatMap((routine) => {
     const { days, exercises } = buildRoutineTablesFromData(routine.id, routine.data || DEFAULT_ROUTINE);
     return [
       ...days,
@@ -1503,6 +1610,17 @@ function applyCloudState(state, triggerTimers = false) {
   if (authedUid && matchedProfile && typeof getAuthCoreApi === "function") {
     const core = getAuthCoreApi();
     authProfile = core ? core.normalizeUserProfile(matchedProfile) : matchedProfile;
+    if (matchedProfile.onboarding_completed !== undefined) {
+      authProfile.onboarding_completed = Boolean(matchedProfile.onboarding_completed);
+    }
+    if (typeof duoState !== "undefined" && duoState) {
+      if (matchedProfile.training_mode === "duo" || matchedProfile.training_mode === "solo") {
+        duoState.training_mode = matchedProfile.training_mode;
+      }
+      if (matchedProfile.onboarding_completed !== undefined) {
+        duoState.onboarding_completed = Boolean(matchedProfile.onboarding_completed);
+      }
+    }
     try {
       localStorage.setItem("vigor_user_profile", JSON.stringify(authProfile));
     } catch (_) {}
@@ -1520,12 +1638,16 @@ function applyCloudState(state, triggerTimers = false) {
   if (Array.isArray(state.routines) && state.routines.length) {
     routinesList = state.routines.map((routine) => ({
       id: routine.id,
+      userId: routine.user_id || null,
       name: routine.name,
       isBase: !!routine.is_base,
       data: routine.data || DEFAULT_ROUTINE,
     }));
     localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
-    const active = state.routines.find((r) => r.is_active) || state.routines[0];
+    const selfRoutines = authedUid
+      ? state.routines.filter((r) => !r.user_id || String(r.user_id) === authedUid)
+      : state.routines;
+    const active = selfRoutines.find((r) => r.is_active) || selfRoutines[0];
     if (active) {
       activeRoutineId = active.id;
       localStorage.setItem("gymActiveRoutineId", activeRoutineId);
@@ -1544,31 +1666,74 @@ function applyCloudState(state, triggerTimers = false) {
       return 0;
     });
 
+    const partnerId = typeof duoState !== "undefined" && duoState?.partner?.id ? String(duoState.partner.id) : null;
+    const isPartnerRow = (row) => Boolean(authedUid && partnerId && row?.user_id === partnerId);
+
+    const mapPartnerSlotMap = (sourceMap, { defaultVal, isBoolean = false, swapFromSelfKey = true } = {}) => {
+      if (!sourceMap || typeof sourceMap !== "object") return {};
+      const mapped = {};
+      Object.keys(sourceMap).forEach((k) => {
+        if (k.endsWith("_ts")) return;
+        const rawVal = sourceMap[k];
+        if (!rawVal || typeof rawVal !== "object") return;
+        const rawTs = sourceMap[k + "_ts"] || {};
+        const srcSlot = swapFromSelfKey ? "facu" : "alma";
+        const partnerVal = isBoolean ? Boolean(rawVal[srcSlot]) : (rawVal[srcSlot] ?? defaultVal);
+        const partnerTs = rawTs[srcSlot] || 0;
+        mapped[k] = { facu: defaultVal, alma: partnerVal };
+        mapped[k + "_ts"] = { facu: 0, alma: partnerTs };
+      });
+      return mapped;
+    };
+
     sortedHistory.forEach((row) => {
+      const partnerSpecific = isPartnerRow(row);
+      const swapFromSelfKey = partnerSpecific && row?.user_id !== PRIMARY_ALMA_ID;
+      const rowFacuTrained = partnerSpecific ? false : !!row.facu_trained;
+      const rowAlmaTrained = partnerSpecific ? Boolean(row.facu_trained || row.alma_trained) : !!row.alma_trained;
+      const rowDeleted = partnerSpecific ? false : !!row.deleted;
+      const rowWeights = partnerSpecific
+        ? mapPartnerSlotMap(row.weights, { defaultVal: "", isBoolean: false, swapFromSelfKey })
+        : (row.weights || {});
+      const rowCompletedSets = partnerSpecific
+        ? mapPartnerSlotMap(row.completed_sets, { defaultVal: false, isBoolean: true, swapFromSelfKey })
+        : (row.completed_sets || {});
+      const rowWater = partnerSpecific
+        ? (row.water && typeof row.water === "object"
+            ? {
+                facu: 0,
+                alma: row.user_id === PRIMARY_ALMA_ID
+                  ? (row.water.alma || 0)
+                  : (row.water.facu || row.water.alma || 0),
+              }
+            : {})
+        : (row.water || {});
+      const slotsToMerge = partnerSpecific ? ["alma"] : ["facu", "alma"];
+
       if (!merged[row.date_key]) {
-        // First row for this date: copy exactly
+        // First row for this date: copy normalized slots
         merged[row.date_key] = {
-          alma: !!row.alma_trained,
-          facu: !!row.facu_trained,
-          deleted: !!row.deleted,
-          weights: row.weights || {},
-          water: row.water || {},
-          completed_sets: row.completed_sets || {},
+          alma: rowAlmaTrained,
+          facu: rowFacuTrained,
+          deleted: rowDeleted,
+          weights: rowWeights,
+          water: rowWater,
+          completed_sets: rowCompletedSets,
         };
       } else {
-        // Secondary row (legacy): merge
+        // Secondary row (legacy or partner): merge
         const existing = merged[row.date_key];
-        existing.alma = existing.alma || !!row.alma_trained;
-        existing.facu = existing.facu || !!row.facu_trained;
-        existing.deleted = existing.deleted || !!row.deleted;
+        existing.alma = existing.alma || rowAlmaTrained;
+        existing.facu = existing.facu || rowFacuTrained;
+        existing.deleted = existing.deleted || rowDeleted;
         
         // Merge weights using timestamps
-        if (row.weights && typeof row.weights === "object") {
-          Object.keys(row.weights).forEach((k) => {
+        if (rowWeights && typeof rowWeights === "object") {
+          Object.keys(rowWeights).forEach((k) => {
             if (k.endsWith("_ts")) return; // Skip timestamp keys
             
-            const cloudVal = row.weights[k];
-            const cloudTs = row.weights[k + "_ts"] || {};
+            const cloudVal = rowWeights[k];
+            const cloudTs = rowWeights[k + "_ts"] || {};
             
             if (!existing.weights[k]) {
               existing.weights[k] = { facu: "", alma: "" };
@@ -1577,7 +1742,7 @@ function applyCloudState(state, triggerTimers = false) {
               existing.weights[k + "_ts"] = { facu: 0, alma: 0 };
             }
             
-            ["facu", "alma"].forEach((u) => {
+            slotsToMerge.forEach((u) => {
               const existingVal = existing.weights[k][u];
               const existingTs = existing.weights[k + "_ts"][u] || 0;
               const currentCloudVal = cloudVal[u];
@@ -1594,18 +1759,18 @@ function applyCloudState(state, triggerTimers = false) {
         }
         
         // Merge water
-        if (row.water && typeof row.water === "object") {
-          if (row.water.facu) existing.water.facu = row.water.facu;
-          if (row.water.alma) existing.water.alma = row.water.alma;
+        if (rowWater && typeof rowWater === "object") {
+          if (!partnerSpecific && rowWater.facu) existing.water.facu = rowWater.facu;
+          if (rowWater.alma) existing.water.alma = rowWater.alma;
         }
         
         // Merge completed sets using timestamps
-        if (row.completed_sets && typeof row.completed_sets === "object") {
-          Object.keys(row.completed_sets).forEach((k) => {
+        if (rowCompletedSets && typeof rowCompletedSets === "object") {
+          Object.keys(rowCompletedSets).forEach((k) => {
             if (k.endsWith("_ts")) return; // Skip timestamp keys
             
-            const cloudVal = row.completed_sets[k];
-            const cloudTs = row.completed_sets[k + "_ts"] || {};
+            const cloudVal = rowCompletedSets[k];
+            const cloudTs = rowCompletedSets[k + "_ts"] || {};
             
             if (!existing.completed_sets[k]) {
               existing.completed_sets[k] = { facu: false, alma: false };
@@ -1614,7 +1779,7 @@ function applyCloudState(state, triggerTimers = false) {
               existing.completed_sets[k + "_ts"] = { facu: 0, alma: 0 };
             }
             
-            ["facu", "alma"].forEach((u) => {
+            slotsToMerge.forEach((u) => {
               const existingVal = existing.completed_sets[k][u];
               const existingTs = existing.completed_sets[k + "_ts"][u] || 0;
               const currentCloudVal = cloudVal[u];
@@ -1662,13 +1827,18 @@ function applyCloudState(state, triggerTimers = false) {
   if (Array.isArray(state.gamification) && state.gamification.length) {
     const facuId = getCloudUserId();
     const almaId = getAlmaUserId();
+    const activePartnerId = typeof duoState !== "undefined" && duoState?.partner?.id ? String(duoState.partner.id) : null;
     const isLegacyAlmaId = (uid) => uid === "alma" || uid === PRIMARY_ALMA_ID;
     
-    // Match exact user_id or pick primary non-alma record with highest points
-    const facuG = state.gamification.find((r) => r.user_id === facuId || r.user_id === PRIMARY_FACU_ID) ||
-                  state.gamification.filter((r) => r.user_id && !isLegacyAlmaId(r.user_id) && r.user_id !== almaId).sort((a, b) => (b.points || 0) - (a.points || 0))[0];
+    // Match exact user_id or pick primary non-alma record with highest points in legacy mode
+    const facuG = authedUid
+      ? state.gamification.find((r) => r.user_id === facuId)
+      : state.gamification.find((r) => r.user_id === facuId || r.user_id === PRIMARY_FACU_ID) ||
+        state.gamification.filter((r) => r.user_id && !isLegacyAlmaId(r.user_id) && r.user_id !== almaId).sort((a, b) => (b.points || 0) - (a.points || 0))[0];
 
-    const almaG = state.gamification.find((r) => r.user_id === almaId || isLegacyAlmaId(r.user_id));
+    const almaG = authedUid
+      ? (activePartnerId ? state.gamification.find((r) => r.user_id === activePartnerId) : null)
+      : state.gamification.find((r) => r.user_id === almaId || isLegacyAlmaId(r.user_id));
 
     if (facuG) {
       gamification.facu = {
@@ -1701,11 +1871,14 @@ function applyCloudState(state, triggerTimers = false) {
   if (Array.isArray(state.water_state) && state.water_state.length) {
     const facuId = getCloudUserId();
     const almaId = getAlmaUserId();
+    const activePartnerId = typeof duoState !== "undefined" && duoState?.partner?.id ? String(duoState.partner.id) : null;
     const isLegacyAlmaId = (uid) => uid === "alma" || uid === PRIMARY_ALMA_ID;
     const todayStr = new Date().toDateString();
     
-    const facuW = state.water_state.find((r) => r.user_id === facuId || r.user_id === PRIMARY_FACU_ID) ||
-                  state.water_state.find((r) => r.user_id && !isLegacyAlmaId(r.user_id) && r.user_id !== almaId);
+    const facuW = authedUid
+      ? state.water_state.find((r) => r.user_id === facuId)
+      : state.water_state.find((r) => r.user_id === facuId || r.user_id === PRIMARY_FACU_ID) ||
+        state.water_state.find((r) => r.user_id && !isLegacyAlmaId(r.user_id) && r.user_id !== almaId);
     if (facuW) {
       if (facuW.last_updated_date === todayStr) {
         waterState.facu = Math.max(waterState.facu || 0, Number(facuW.current_water_ml) || 0);
@@ -1714,7 +1887,9 @@ function applyCloudState(state, triggerTimers = false) {
       waterState.date = todayStr;
     }
     
-    const almaW = state.water_state.find((r) => r.user_id === almaId || isLegacyAlmaId(r.user_id));
+    const almaW = authedUid
+      ? (activePartnerId ? state.water_state.find((r) => r.user_id === activePartnerId) : null)
+      : state.water_state.find((r) => r.user_id === almaId || isLegacyAlmaId(r.user_id));
     if (almaW) {
       if (almaW.last_updated_date === todayStr) {
         waterState.alma = Math.max(waterState.alma || 0, Number(almaW.current_water_ml) || 0);
@@ -1730,6 +1905,9 @@ function applyCloudState(state, triggerTimers = false) {
 
   if (typeof applyNutritionCloudState === "function") {
     applyNutritionCloudState(state);
+  }
+  if (typeof applyDuoModeVisibility === "function") {
+    applyDuoModeVisibility();
   }
 
   return true;
@@ -1782,6 +1960,9 @@ document.addEventListener("visibilitychange", () => {
     }
   } else {
     startCloudPolling();
+    if (!isSyncing && !isPolling && typeof loadFromCloud === "function") {
+      loadFromCloud();
+    }
   }
 });
 
@@ -1811,6 +1992,9 @@ if (lastVisit !== todayStr) {
 }
 
 loadActiveRoutineState();
+
+// Hydrate cached Duo state synchronously before initial cloud sync
+hydrateDuoStateFromStorage();
 
 // Try cloud sync on boot, fallback remains localStorage
 syncFromCloud().then(() => {
@@ -1993,6 +2177,9 @@ async function seedCloudIfEmpty() {
 
 // Load from cloud on startup
 loadFromCloud().then(() => {
+  if (typeof applyDuoModeVisibility === "function") {
+    applyDuoModeVisibility();
+  }
   if (currentView === "history") {
     renderCalendar();
     updateStats();
@@ -2522,6 +2709,11 @@ function markDayCompleted(who) {
   saveToCloud();
 
   // Show toast notification
+  const duoSlots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+  const primaryName = duoSlots?.primary?.label || "Facu";
+  const secondaryName = duoSlots?.secondary?.label || "Alma";
   const iconType = who === "both" ? "users" : "user";
   const iconColor =
     who === "both"
@@ -2530,7 +2722,7 @@ function markDayCompleted(who) {
         ? "text-pink-400"
         : "text-blue-400";
   const name =
-    who === "both" ? "Alma y Facu" : who === "alma" ? "Alma" : "Facu";
+    who === "both" ? `${primaryName} y ${secondaryName}` : who === "alma" ? secondaryName : primaryName;
   showToast(iconType, iconColor, `¡Día registrado para ${name}!${pointsMsg}`);
 
   if (currentView === "history") {
@@ -2634,26 +2826,30 @@ function renderCalendar() {
     }
 
     // Water indicators
+    const calSlots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+    const calShowDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+    const calPrimaryLabel = escapeHTML(calSlots?.primary?.label || "Facu");
+    const calSecondaryLabel = escapeHTML(calSlots?.secondary?.label || "Alma");
     let waterIndicators = "";
     if (history && history.water) {
-      // Facu Water Dot
+      // Primary Water Dot
       if (history.water.facu >= (history.water.facuGoal || 3500)) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-blue-500" title="Facu: Meta cumplida"></div>';
+          `<div class="w-1.5 h-1.5 rounded-full bg-blue-500" title="${calPrimaryLabel}: Meta cumplida"></div>`;
       } else if (history.water.facu > 0) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="Facu: ' +
+          `<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="${calPrimaryLabel}: ` +
           history.water.facu +
           'ml"></div>';
       }
 
-      // Alma Water Dot
-      if (history.water.alma >= (history.water.almaGoal || 2700)) {
+      // Secondary Water Dot
+      if (calShowDuo && history.water.alma >= (history.water.almaGoal || 2700)) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-pink-500" title="Alma: Meta cumplida"></div>';
-      } else if (history.water.alma > 0) {
+          `<div class="w-1.5 h-1.5 rounded-full bg-pink-500" title="${calSecondaryLabel}: Meta cumplida"></div>`;
+      } else if (calShowDuo && history.water.alma > 0) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="Alma: ' +
+          `<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="${calSecondaryLabel}: ` +
           history.water.alma +
           'ml"></div>';
       }
@@ -2665,20 +2861,20 @@ function renderCalendar() {
       waterIndicators = "";
       if (waterState.facu >= (waterState.facuGoal || 3500)) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-blue-500" title="Facu: Meta cumplida"></div>';
+          `<div class="w-1.5 h-1.5 rounded-full bg-blue-500" title="${calPrimaryLabel}: Meta cumplida"></div>`;
       } else if (waterState.facu > 0) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="Facu: ' +
+          `<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="${calPrimaryLabel}: ` +
           waterState.facu +
           'ml"></div>';
       }
 
-      if (waterState.alma >= (waterState.almaGoal || 2700)) {
+      if (calShowDuo && waterState.alma >= (waterState.almaGoal || 2700)) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-pink-500" title="Alma: Meta cumplida"></div>';
-      } else if (waterState.alma > 0) {
+          `<div class="w-1.5 h-1.5 rounded-full bg-pink-500" title="${calSecondaryLabel}: Meta cumplida"></div>`;
+      } else if (calShowDuo && waterState.alma > 0) {
         waterIndicators +=
-          '<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="Alma: ' +
+          `<div class="w-1.5 h-1.5 rounded-full bg-slate-600" title="${calSecondaryLabel}: ` +
           waterState.alma +
           'ml"></div>';
       }
@@ -2739,12 +2935,16 @@ function toggleDayModal(dateKey) {
   const history = trainingHistory[dateKey];
   const [year, month, day] = dateKey.split("-");
   const dateStr = `${day}/${month}/${year}`;
+  const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : Boolean(slots?.secondary);
+  const primaryName = escapeHTML(slots?.primary?.label || "Facu");
+  const secondaryName = escapeHTML(slots?.secondary?.label || "Alma");
 
   let status = "Sin registro";
-  if (history) {
-    if (history.alma && history.facu) status = "Ambos entrenaron";
-    else if (history.alma) status = "Solo Alma";
-    else if (history.facu) status = "Solo Facu";
+  if (history && !history.deleted) {
+    if (showDuo && history.alma && history.facu) status = "Ambos entrenaron";
+    else if (showDuo && history.alma) status = `Solo ${secondaryName}`;
+    else if (history.facu) status = showDuo ? `Solo ${primaryName}` : `Entrenó ${primaryName}`;
   }
 
   // Water status
@@ -3098,13 +3298,21 @@ function renderWaterHistory() {
   container.innerHTML = "";
   const history = waterState.history || [];
 
-  if (history.length === 0) {
+  const duoSlots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+  const primaryName = duoSlots?.primary?.label || "Facu";
+  const secondaryName = duoSlots?.secondary?.label || "Alma";
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+  const visibleHistory = showDuo ? history : history.filter((entry) => entry.user !== "alma");
+
+  if (visibleHistory.length === 0) {
     container.innerHTML =
       '<p class="text-slate-500 text-xs italic text-center">Sin registros hoy</p>';
     return;
   }
 
-  history.forEach((entry) => {
+  visibleHistory.forEach((entry) => {
     const item = document.createElement("div");
     item.className =
       "flex justify-between items-center bg-slate-800/50 p-2 rounded-lg text-xs";
@@ -3113,7 +3321,7 @@ function renderWaterHistory() {
     item.innerHTML = `
             <span class="flex items-center gap-2 ${color}">
                 <span>${icon}</span>
-                <span class="font-bold">${entry.user === "facu" ? "Facu" : "Alma"}</span>
+                <span class="font-bold">${escapeHTML(entry.user === "facu" ? primaryName : secondaryName)}</span>
             </span>
             <span class="text-white font-mono">${entry.amount > 0 ? "+" : ""}${entry.amount}ml</span>
             <span class="text-slate-500">${entry.time}</span>
@@ -3148,7 +3356,10 @@ function resetDay(user) {
   renderWaterHistory();
 
   // Show friendly toast instead of browser alert
-  const userName = user === "facu" ? "Facu" : "Alma";
+  const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const userName = user === "facu"
+    ? (slots?.primary?.label || "Facu")
+    : (slots?.secondary?.label || "Alma");
   const iconColor = user === "facu" ? "text-blue-400" : "text-pink-400";
   showToast("rotate-ccw", iconColor, `Consumo de ${userName} reiniciado`);
 }
@@ -3275,11 +3486,6 @@ function openProfileModal() {
     apiKeyInput.value = localStorage.getItem("gymGeminiApiKey") || "";
   }
 
-  const cloudApiBaseUrlInput = document.getElementById("cloud-api-base-url");
-  if (cloudApiBaseUrlInput) {
-    cloudApiBaseUrlInput.value = getCloudApiBaseUrl();
-  }
-
   refreshCloudStatus();
 
   const modal = document.getElementById("profile-modal");
@@ -3324,12 +3530,6 @@ function saveProfile() {
   const apiKeyInput = document.getElementById("profile-gemini-key");
   if (apiKeyInput) {
     localStorage.setItem("gymGeminiApiKey", apiKeyInput.value.trim());
-  }
-
-  const cloudApiBaseUrlInput = document.getElementById("cloud-api-base-url");
-  if (cloudApiBaseUrlInput) {
-    const value = cloudApiBaseUrlInput.value.trim();
-    if (value) localStorage.setItem("gymCloudApiBaseUrl", value);
   }
 
   scheduleCloudSync();
@@ -3474,6 +3674,9 @@ onReady(() => {
 });
 function setDayTraining(who) {
   if (!selectedDateKey) return;
+  const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const primaryName = slots?.primary?.label || "Facu";
+  const secondaryName = slots?.secondary?.label || "Alma";
 
   if (who === "clear") {
     trainingHistory[selectedDateKey] = {
@@ -3495,7 +3698,7 @@ function setDayTraining(who) {
       completed_sets: trainingHistory[selectedDateKey]?.completed_sets || {},
       water: trainingHistory[selectedDateKey]?.water || {}
     };
-    showToast("user", "text-pink-400", "¡Día registrado para Alma!");
+    showToast("user", "text-pink-400", `¡Día registrado para ${secondaryName}!`);
   } else if (who === "facu") {
     trainingHistory[selectedDateKey] = {
       alma: false,
@@ -3505,7 +3708,7 @@ function setDayTraining(who) {
       completed_sets: trainingHistory[selectedDateKey]?.completed_sets || {},
       water: trainingHistory[selectedDateKey]?.water || {}
     };
-    showToast("user", "text-blue-400", "¡Día registrado para Facu!");
+    showToast("user", "text-blue-400", `¡Día registrado para ${primaryName}!`);
   } else if (who === "both") {
     trainingHistory[selectedDateKey] = {
       alma: true,
@@ -3725,7 +3928,14 @@ function renderCharts() {
   const container = document.getElementById("charts-container");
   container.innerHTML = "";
 
-  ["facu", "alma"].forEach((user) => {
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+  const duoSlots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+  const usersToRender = showDuo ? ["facu", "alma"] : ["facu"];
+
+  usersToRender.forEach((user) => {
+    const label = user === "facu" ? (duoSlots?.primary?.label || "Facu") : (duoSlots?.secondary?.label || "Alma");
     const dataPoints = getVolumeHistory(user, 14); // Last 14 days
     const chartHTML = generateSVGLineChart(
       dataPoints,
@@ -3737,7 +3947,7 @@ function renderCharts() {
     card.className = "bg-slate-950 border-2 border-slate-800 p-6 shadow-[4px_4px_0px_#000] relative overflow-hidden transition-all duration-300 hover:shadow-[6px_6px_0px_#000] hover:-translate-x-0.5 hover:-translate-y-0.5";
     card.innerHTML = `
         <h3 class="text-sm font-bold uppercase tracking-wider mb-4 flex items-center gap-2" style="color: ${user === "facu" ? "var(--accent-facu)" : "var(--accent-alma)"}">
-            ${user === "facu" ? "Volumen de Facu" : "Volumen de Alma"}
+            Volumen de ${escapeHTML(label)}
             <span class="text-xs text-slate-500 font-normal normal-case tracking-normal">(Últimos 14 días)</span>
         </h3>
         ${chartHTML}
@@ -3942,6 +4152,14 @@ function updateBodyScrollLock() {
   }
 }
 
+function resolveTimerUserLabel(user) {
+  if (user === "session") return "Session";
+  const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  if (user === "facu") return slots?.primary?.label || "Facu";
+  if (user === "alma") return slots?.secondary?.label || "Alma";
+  return String(user || "");
+}
+
 function showTimer(user, exerciseName, seconds, options = {}) {
   const isStopwatch = options.isStopwatch || false;
   const isBackgroundOnly = user === "session" || options.backgroundOnly || false;
@@ -3987,7 +4205,7 @@ function showTimer(user, exerciseName, seconds, options = {}) {
   if (LiveActivity) {
     LiveActivity.startRestTimer({
       exerciseName: exerciseName,
-      userName: user === "facu" ? "Facu" : (user === "session" ? "Session" : "Alma"),
+      userName: resolveTimerUserLabel(user),
       seconds: seconds,
       isStopwatch: isStopwatch,
       startTime: timerState[user].startTime ? timerState[user].startTime : -1
@@ -4056,7 +4274,7 @@ function startGlobalTimerIfNeeded() {
             timeStr = `${mins}:${secs.toString().padStart(2, "0")}`;
         }
         
-        const userName = mainUser === "facu" ? "Facu" : (mainUser === "session" ? "Session" : "Alma");
+        const userName = resolveTimerUserLabel(mainUser);
 
         // Update document tab title
         document.title = `${timeStr} | ${state.exerciseName} - VIGOR`;
@@ -4088,18 +4306,19 @@ function handleTimerComplete(user) {
   playTimerEnd();
 
   // End Native iOS Live Activity
+  const timerLabel = resolveTimerUserLabel(user);
   const LiveActivity = getLiveActivityPlugin();
   if (LiveActivity) {
-    LiveActivity.endRestTimer({ userName: user === "facu" ? "Facu" : "Alma" }).catch(() => {});
+    LiveActivity.endRestTimer({ userName: timerLabel }).catch(() => {});
   }
 
-  document.title = `¡TIEMPO! - ${state.exerciseName} (${user === "facu" ? "Facu" : "Alma"})`;
+  document.title = `¡TIEMPO! - ${state.exerciseName} (${timerLabel})`;
 
   // Notifications
   if ("Notification" in window && Notification.permission === "granted") {
     const title = "¡Tiempo Terminado!";
     const options = {
-      body: `Descanso finalizado para ${state.exerciseName} (${user === "facu" ? "Facu" : "Alma"})`,
+      body: `Descanso finalizado para ${state.exerciseName} (${timerLabel})`,
       icon: "favicon.svg",
       vibrate: [200, 100, 200, 100, 200],
       tag: `timer-end-${user}`,
@@ -4157,7 +4376,7 @@ function handleNotifications() {
             const mins = Math.floor(state.currentSeconds / 60);
             const secs = state.currentSeconds % 60;
             reg.showNotification(
-              `Descansando (${urgentUser === "facu" ? "Facu" : "Alma"}): ${mins}:${secs.toString().padStart(2, "0")}`,
+              `Descansando (${resolveTimerUserLabel(urgentUser)}): ${mins}:${secs.toString().padStart(2, "0")}`,
               {
                 body: state.exerciseName,
                 icon: "favicon.svg",
@@ -4217,7 +4436,7 @@ function renderTimerUI() {
     // Update static elements of modal if needed (titles, colors)
     // We'll update dynamic values in updateTimerDisplay
     document.getElementById("timer-exercise-name").textContent =
-      `${state.exerciseName} (${user === "facu" ? "Facu" : (user === "session" ? "Session" : "Alma")})`;
+      `${state.exerciseName} (${resolveTimerUserLabel(user)})`;
 
     // Just ensure the container looks right for the user?
     // Optionally trigger a color update or just keep it emerald/neutral.
@@ -4261,6 +4480,8 @@ function createMiniTimerBubble(user, state) {
       timeStr = `${mins}:${secs.toString().padStart(2, "0")}`;
   }
 
+  const userInitial = escapeHTML((resolveTimerUserLabel(user) || (user === "facu" ? "F" : "A")).charAt(0).toUpperCase());
+
   div.innerHTML = `
         <div class="relative w-11 h-11 flex-shrink-0">
              <svg class="w-11 h-11 transform -rotate-90 drop-shadow-md ${state.isStopwatch ? 'hidden' : ''}">
@@ -4270,12 +4491,12 @@ function createMiniTimerBubble(user, state) {
                     class="${ringColor} transition-all duration-1000 ease-linear drop-shadow-[0_0_8px_rgba(currentColor,0.5)]" />
             </svg>
              <div class="absolute inset-0 flex items-center justify-center">
-                 ${state.isStopwatch ? `<i data-lucide="timer" class="w-5 h-5 text-emerald-500"></i>` : `<span class="text-[12px] font-black uppercase text-slate-300">${user === "facu" ? "F" : "A"}</span>`}
+                 ${state.isStopwatch ? `<i data-lucide="timer" class="w-5 h-5 text-emerald-500"></i>` : `<span class="text-[12px] font-black uppercase text-slate-300">${userInitial}</span>`}
              </div>
         </div>
         <div class="text-left flex flex-col justify-center">
             <div id="mini-display-${user}" class="text-2xl font-mono font-black text-white tabular-nums leading-none tracking-tight">${timeStr}</div>
-            <p class="text-[10px] text-slate-400 max-w-[100px] truncate font-bold uppercase mt-1">${state.exerciseName}</p>
+            <p class="text-[10px] text-slate-400 max-w-[100px] truncate font-bold uppercase mt-1">${escapeHTML(state.exerciseName)}</p>
         </div>
     `;
   return div;
@@ -5360,7 +5581,9 @@ function checkAchievements() {
 
   // Logic to unlock achievements
   // We store unlocked IDs in gamification[user].achievements = ["id1", "id2"]
-  ["facu", "alma"].forEach((user) => {
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+  const usersToCheck = showDuo ? ["facu", "alma"] : ["facu"];
+  usersToCheck.forEach((user) => {
     if (!gamification[user].achievements) gamification[user].achievements = [];
 
     let newUnlock = false;
@@ -5450,7 +5673,14 @@ function showAchievementModal(achievement, user) {
   tier.textContent = achievement.tier || "Común";
   title.textContent = achievement.title;
   desc.textContent = achievement.desc;
-  userName.innerHTML = user === "facu" ? `<i data-lucide="user" class="w-5 h-5 inline-block text-sky-400"></i> Facu` : `<i data-lucide="user" class="w-5 h-5 inline-block text-pink-400"></i> Alma`; setTimeout(() => lucide.createIcons(), 50);
+  const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const displayUser = user === "facu"
+    ? (slots?.primary?.label || "Facu")
+    : (slots?.secondary?.label || "Alma");
+  userName.innerHTML = user === "facu"
+    ? `<i data-lucide="user" class="w-5 h-5 inline-block text-sky-400"></i> ${escapeHTML(displayUser)}`
+    : `<i data-lucide="user" class="w-5 h-5 inline-block text-pink-400"></i> ${escapeHTML(displayUser)}`;
+  setTimeout(() => safeCreateIcons(), 50);
   userName.className = `font-bold ${user === "facu" ? "text-blue-400" : "text-pink-400"}`;
 
   // Show modal with animation
@@ -5502,13 +5732,18 @@ function renderAchievements() {
     Legendario: "text-amber-400",
   };
 
+  const achSlots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const achShowDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+  const achPrimaryLabel = escapeHTML(achSlots?.primary?.label || "Facu");
+  const achSecondaryLabel = escapeHTML(achSlots?.secondary?.label || "Alma");
+
   achievementsConfig.forEach((ach) => {
     // Ensure data integrity
     if (!gamification.facu.achievements) gamification.facu.achievements = [];
     if (!gamification.alma.achievements) gamification.alma.achievements = [];
 
     const facuHas = gamification.facu.achievements.includes(ach.id);
-    const almaHas = gamification.alma.achievements.includes(ach.id);
+    const almaHas = achShowDuo && gamification.alma.achievements.includes(ach.id);
     const isUnlocked = facuHas || almaHas;
 
     const tierAttr = ach.tier || "Común";
@@ -5532,14 +5767,18 @@ function renderAchievements() {
             <p class="text-[10px] text-slate-400 leading-snug mb-3 min-h-[2.5em] flex items-center justify-center">${ach.desc}</p>
             
             <div class="mt-auto w-full flex justify-center gap-3 border-t border-slate-700/50 pt-2">
-                 <div class="flex items-center gap-1 ${facuHas ? "opacity-100" : "opacity-30"}" title="Facu">
+                 <div class="flex items-center gap-1 ${facuHas ? "opacity-100" : "opacity-30"}" title="${achPrimaryLabel}">
                     <i data-lucide="user" class="w-4 h-4 text-sky-400"></i>
                     ${facuHas ? '<i data-lucide="check" class="w-3 h-3 text-emerald-400"></i>' : '<i data-lucide="lock" class="w-3 h-3 text-slate-600"></i>'}
                  </div>
-                 <div class="flex items-center gap-1 ${almaHas ? "opacity-100" : "opacity-30"}" title="Alma">
+                 ${
+                   achShowDuo
+                     ? `<div class="flex items-center gap-1 ${almaHas ? "opacity-100" : "opacity-30"}" title="${achSecondaryLabel}">
                     <i data-lucide="user" class="w-4 h-4 text-pink-400"></i>
                     ${almaHas ? '<i data-lucide="check" class="w-3 h-3 text-emerald-400"></i>' : '<i data-lucide="lock" class="w-3 h-3 text-slate-600"></i>'}
-                 </div>
+                 </div>`
+                     : ""
+                 }
             </div>
         `;
     container.appendChild(card);
@@ -5886,21 +6125,6 @@ function init() {
   // Check Achievements on startup
   if (typeof checkAchievements === "function") checkAchievements();
 
-  // --- POLLING FOR LIVE SYNC ---
-  // Check cloud every 30 seconds
-  setInterval(() => {
-    if (!document.hidden) {
-      loadFromCloud();
-    }
-  }, 30000);
-
-  // Also check when tab becomes visible
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-      loadFromCloud();
-    }
-  });
-
   // Global Event Listener for Weight and Reps Inputs (Delegation)
   document.body.addEventListener("input", (e) => {
     if (e.target.classList.contains("weight-input")) {
@@ -5988,10 +6212,10 @@ function renderTabs() {
                         <span class="text-xs font-bold uppercase tracking-wider mb-1 transition-colors ${
                           isActive ? activeTextLight : "text-slate-500"
                         } ${isActive ? "active-tab-label" : ""}">${
-                          day.day
+                          escapeHTML(day.day)
                         }</span>
                         <span class="font-medium text-sm whitespace-normal break-words leading-tight md:w-auto">${
-                          day.title
+                          escapeHTML(day.title)
                         }</span>
                     </div>
                     <i data-lucide="chevron-right" class="w-4 h-4 transition-all duration-300 relative z-10 ${
@@ -7287,13 +7511,24 @@ window.calculate1RM = calculate1RM;
 // --- STREAK LOGIC ---
 // --- GAMIFICATION SYSTEM ---
 function updateGamificationUI() {
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+  const duoSlots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+  const primaryLabel = (duoSlots?.primary?.label || "Facu").toUpperCase();
+  const secondaryLabel = (duoSlots?.secondary?.label || "Alma").toUpperCase();
+
   calculateUserStreak("facu");
-  calculateUserStreak("alma");
+  if (showDuo) {
+    calculateUserStreak("alma");
+  }
 
   // Verificar oportunidades de rescate
   setTimeout(() => {
     checkForStreakRescue("facu");
-    checkForStreakRescue("alma");
+    if (showDuo) {
+      checkForStreakRescue("alma");
+    }
   }, 1000);
 
   // Update Header UI
@@ -7301,8 +7536,8 @@ function updateGamificationUI() {
   if (container) {
     container.classList.remove("hidden");
     
-    const showFacu = whoTrainsToday === "facu" || whoTrainsToday === "both";
-    const showAlma = whoTrainsToday === "alma" || whoTrainsToday === "both";
+    const showFacu = !showDuo || whoTrainsToday === "facu" || whoTrainsToday === "both";
+    const showAlma = showDuo && (whoTrainsToday === "alma" || whoTrainsToday === "both");
     
     // Si solo hay uno, puede ocupar todo el ancho, sino grid
     container.className = showFacu && showAlma 
@@ -7314,7 +7549,7 @@ function updateGamificationUI() {
     if (showFacu) {
       html += `
             <div class="flex flex-col md:flex-row items-center justify-center md:justify-start gap-1 md:gap-3 bg-[var(--bg-panel-alt)] px-2 md:px-4 py-2 md:py-2 rounded-xl border border-blue-500/30 shadow-sm transition-transform active:scale-95 cursor-pointer w-full md:w-auto" onclick="openShopModal('facu')">
-                <span class="text-[10px] font-bold text-blue-400 uppercase tracking-widest md:min-w-[30px]">FACU</span>
+                <span class="text-[10px] font-bold text-blue-400 uppercase tracking-widest md:min-w-[30px]">${escapeHTML(primaryLabel)}</span>
                 <div class="flex items-center gap-2 md:gap-3">
                     <div class="flex items-center gap-1.5">
                         <i data-lucide="flame" class="w-3.5 h-3.5 ${gamification.facu.streak > 0 ? "text-orange-500 fill-orange-500" : "text-[var(--text-dim)]"}"></i>
@@ -7336,7 +7571,7 @@ function updateGamificationUI() {
     if (showAlma) {
       html += `
             <div class="flex flex-col md:flex-row items-center justify-center md:justify-start gap-1 md:gap-3 bg-[var(--bg-panel-alt)] px-2 md:px-4 py-2 md:py-2 rounded-xl border border-pink-500/30 shadow-sm transition-transform active:scale-95 cursor-pointer w-full md:w-auto" onclick="openShopModal('alma')">
-                <span class="text-[10px] font-bold text-pink-400 uppercase tracking-widest md:min-w-[30px]">ALMA</span>
+                <span class="text-[10px] font-bold text-pink-400 uppercase tracking-widest md:min-w-[30px]">${escapeHTML(secondaryLabel)}</span>
                 <div class="flex items-center gap-2 md:gap-3">
                     <div class="flex items-center gap-1.5">
                         <i data-lucide="flame" class="w-3.5 h-3.5 ${gamification.alma.streak > 0 ? "text-orange-500 fill-orange-500" : "text-[var(--text-dim)]"}"></i>
@@ -7644,9 +7879,13 @@ function openShopModal(user) {
   const modal = document.getElementById("shop-modal");
   const title = document.getElementById("shop-user-title");
   const btn = document.getElementById("shop-buy-btn");
+  const duoSlots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+  const label = user === "alma" ? (duoSlots?.secondary?.label || "Alma") : (duoSlots?.primary?.label || "Facu");
 
   const points = gamification[user].points;
-  title.textContent = `${user.toUpperCase()} - ${points} GEMAS`;
+  title.textContent = `${label.toUpperCase()} - ${points} GEMAS`;
 
   btn.onclick = () => buyFreeze(user);
 
@@ -7848,6 +8087,13 @@ function showExerciseHistory(exerciseName) {
       content.innerHTML =
         '<div class="text-center text-slate-500 py-8">No hay registros de peso anteriores para este ejercicio.</div>';
     } else {
+      const duoSlots = typeof resolveActiveDuoSlots === "function"
+        ? resolveActiveDuoSlots()
+        : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+      const showSecondaryCol = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+      const primaryColLabel = duoSlots?.primary?.label || "Facu";
+      const secondaryColLabel = duoSlots?.secondary?.label || "Alma";
+
       let html = `<div class="space-y-3">`; // Add container with spacing
       historyItems.forEach((item) => {
         // Highlight "Today" item
@@ -7871,9 +8117,9 @@ function showExerciseHistory(exerciseName) {
                       <span>${escapeHTML(item.date)}</span>
                       <span class="text-[9px] text-slate-500 font-mono">reps: ~${repsVal}</span>
                     </div>
-                    <div class="flex-1 px-2 border-l border-slate-700 ml-2 grid grid-cols-2 gap-4">
+                    <div class="flex-1 px-2 border-l border-slate-700 ml-2 grid ${showSecondaryCol ? "grid-cols-2 gap-4" : "grid-cols-1"}">
                         <div class="flex flex-col">
-                            <span class="text-[10px] text-blue-500 font-bold uppercase flex items-center gap-1">Facu ${facuPRBadge}</span>
+                            <span class="text-[10px] text-blue-500 font-bold uppercase flex items-center gap-1">${escapeHTML(primaryColLabel)} ${facuPRBadge}</span>
                             <span class="text-slate-200 font-mono text-sm">${escapeHTML(item.facu || "-")}</span>
                             ${item.facu1RM ? `
                               <span class="text-[10px] text-slate-400 font-mono mt-0.5">Est. 1RM: <b>${item.facu1RM} kg</b></span>
@@ -7882,8 +8128,9 @@ function showExerciseHistory(exerciseName) {
                               </div>
                             ` : ''}
                         </div>
+                        ${showSecondaryCol ? `
                         <div class="flex flex-col">
-                            <span class="text-[10px] text-pink-500 font-bold uppercase flex items-center gap-1">Alma ${almaPRBadge}</span>
+                            <span class="text-[10px] text-pink-500 font-bold uppercase flex items-center gap-1">${escapeHTML(secondaryColLabel)} ${almaPRBadge}</span>
                             <span class="text-slate-200 font-mono text-sm">${escapeHTML(item.alma || "-")}</span>
                             ${item.alma1RM ? `
                               <span class="text-[10px] text-slate-400 font-mono mt-0.5">Est. 1RM: <b>${item.alma1RM} kg</b></span>
@@ -7892,6 +8139,7 @@ function showExerciseHistory(exerciseName) {
                               </div>
                             ` : ''}
                         </div>
+                        ` : ''}
                     </div>
                 </div>
             `;
@@ -8170,13 +8418,17 @@ function renderAchievements() {
     }
 
     // Determine badging who has it
+    const showDuoAch = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+    const duoSlotsAch = typeof resolveActiveDuoSlots === "function"
+      ? resolveActiveDuoSlots()
+      : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
     let whoHasHTML = "";
     if (isUnlocked) {
       whoHasHTML = '<div class="flex items-center gap-1 mt-3 justify-center">';
       if (facuHas)
-        whoHasHTML += '<i data-lucide="user" class="w-4 h-4 text-sky-400 inline" title="Facu lo tiene"></i>';
-      if (almaHas)
-        whoHasHTML += '<i data-lucide="user" class="w-4 h-4 text-pink-400 inline" title="Alma lo tiene"></i>';
+        whoHasHTML += `<i data-lucide="user" class="w-4 h-4 text-sky-400 inline" title="${escapeHTML(duoSlotsAch?.primary?.label || "Facu")} lo tiene"></i>`;
+      if (showDuoAch && almaHas)
+        whoHasHTML += `<i data-lucide="user" class="w-4 h-4 text-pink-400 inline" title="${escapeHTML(duoSlotsAch?.secondary?.label || "Alma")} lo tiene"></i>`;
       whoHasHTML += "</div>";
     } else {
       whoHasHTML = '<div class="h-4 mt-3 opacity-0">.</div>'; // Spacer
@@ -8580,6 +8832,93 @@ function deleteRoutine(id) {
 
 let chatMessages = [];
 
+function buildAICoachWelcomeMessage() {
+  const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const legacy = typeof isLegacyCompatibilityMode === "function" ? isLegacyCompatibilityMode() : true;
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : Boolean(slots?.secondary);
+  const primaryName = slots?.primary?.label || (legacy ? "Facu" : "Atleta");
+  const secondaryName = slots?.secondary?.label || (legacy ? "Alma" : "Compañero");
+  const greeting = legacy ? "¡Hola, Ing. Rodriguez!" : `¡Hola, ${primaryName}!`;
+
+  if (showDuo && slots?.secondary) {
+    return `${greeting} Soy **Coach Vigor**, tu entrenador personal con IA.
+
+Estoy listo para armar tu rutina especializada y llevar tus entrenamientos al siguiente nivel. Para diseñarla a tu medida, por favor cuéntame:
+
+1. **¿Para quién es la rutina?** (¿Solo ${primaryName}, solo ${secondaryName}, o entrenan juntos?)
+2. **¿Cuántos días por semana** pueden entrenar?
+3. **¿Cuál es su objetivo físico** principal? (Fuerza, hipertrofia, tonificación, pérdida de grasa)
+4. **¿Tienen alguna limitación, lesión o preferencia** de ejercicios?
+5. Si quieren aportar peso, altura u otros detalles, ¡adelante!
+
+¿Comenzamos?`;
+  }
+
+  return `${greeting} Soy **Coach Vigor**, tu entrenador personal con IA.
+
+Estoy listo para armar tu rutina personalizada y llevar tus entrenamientos al siguiente nivel. Para diseñarla a tu medida, por favor contame:
+
+1. **¿Qué enfoque preferís para tu rutina?** (Fuerza, hipertrofia, resistencia o full-body)
+2. **¿Cuántos días por semana** podés entrenar?
+3. **¿Cuál es tu objetivo físico** principal? (Fuerza, hipertrofia, tonificación, pérdida de grasa)
+4. **¿Tenés alguna limitación, lesión o preferencia** de ejercicios?
+5. Si querés aportar peso, altura u otros detalles, ¡adelante!
+
+¿Comenzamos?`;
+}
+
+function buildAICoachSystemPrompt() {
+  const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const legacy = typeof isLegacyCompatibilityMode === "function" ? isLegacyCompatibilityMode() : true;
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : Boolean(slots?.secondary);
+  const primaryName = slots?.primary?.label || (legacy ? "Facu" : "Atleta");
+  const secondaryName = slots?.secondary?.label || (legacy ? "Alma" : "Compañero");
+
+  const audienceContext = legacy
+    ? `Llamas siempre "Ing. Rodriguez" al usuario Facu (él y su novia Alma entrenarán). Sé muy motivador, profesional y directo.`
+    : showDuo && slots?.secondary
+      ? `Estás asistiendo a ${primaryName} y ${secondaryName} en modo Dúo. Sé muy motivador, profesional y directo.`
+      : `Estás entrenando a ${primaryName} en modo Solo. Sé muy motivador, profesional y directo.`;
+
+  const firstQuestion = showDuo && slots?.secondary
+    ? `1. Para quién es la rutina (${primaryName}, ${secondaryName} o ambos juntos).`
+    : `1. Enfoque o división de rutina preferida para ${primaryName}.`;
+
+  return `Eres Coach Vigor, un entrenador personal legendario con miles de certificaciones en cambio físico, ganancia de masa muscular y pérdida de grasa.
+${audienceContext}
+
+Tu objetivo es hacerle preguntas al usuario (de manera concisa) para recopilar los siguientes datos necesarios:
+${firstQuestion}
+2. Días disponibles para entrenar (de 1 a 5 días).
+3. Objetivo físico (hipertrofia, definición, fuerza, etc.).
+4. Si tienen alguna lesión o limitación.
+
+Una vez que tengas TODOS los datos necesarios, diseña la rutina de entrenamiento completa.
+IMPORTANTE: Debes presentar la rutina respondiendo con tu explicación y al final incluir un bloque de código JSON con formato \`\`\`json [JSON_DATA] \`\`\` que represente la rutina completa estructurada.
+El JSON DEBE seguir este esquema exacto para poder integrarse en la aplicación:
+[
+  {
+    "day": "Lunes",
+    "title": "Enfoque del Día (ej: Pierna y Glúteo)",
+    "exercises": [
+      {
+        "name": "Nombre del Ejercicio",
+        "sets": "Número de series (ej: 3)",
+        "reps": "Número de repeticiones (ej: 10-12)",
+        "rir": "RIR (ej: RIR 2)",
+        "notes": "Detalles del ejercicio, consejos de técnica y tiempo de descanso (ej: Descanso: 2 min)",
+        "muscles": {
+          "primary": ["quads", "glutes", "hamstrings", "calves", "chest", "back", "shoulders", "biceps", "triceps", "abs", "adductors", "lower_back"],
+          "secondary": ["quads", "glutes", "hamstrings", "calves", "chest", "back", "shoulders", "biceps", "triceps", "abs", "adductors", "lower_back"]
+        }
+      }
+    ]
+  }
+]
+Asegúrate de que los músculos primarios y secundarios estén elegidos de la lista válida anterior (todo en minúsculas y sin acentos).
+No inventes propiedades adicionales en el JSON. No uses bloques adicionales de formato aparte de \`\`\`json.`;
+}
+
 function initAIChat() {
   const container = document.getElementById("ai-chat-messages");
   if (!container) return;
@@ -8588,17 +8927,7 @@ function initAIChat() {
   container.innerHTML = "";
   chatMessages = [];
   
-  const welcomeText = `¡Hola, Ing. Rodriguez! Soy **Coach Vigor**, tu entrenador personal con IA.
-
-Estoy listo para armar tu rutina especializada y llevar tus entrenamientos al siguiente nivel. Para diseñarla a tu medida, por favor cuéntame:
-
-1. **¿Para quién es la rutina?** (¿Solo Facu, solo Alma, o entrenan juntos?)
-2. **¿Cuántos días por semana** pueden entrenar?
-3. **¿Cuál es su objetivo físico** principal? (Fuerza, hipertrofia, tonificación, pérdida de grasa)
-4. **¿Tienen alguna limitación, lesión o preferencia** de ejercicios?
-5. Si quieren aportar peso, altura u otros detalles, ¡adelante!
-
-¿Comenzamos?`;
+  const welcomeText = buildAICoachWelcomeMessage();
 
   addChatMessage("assistant", welcomeText);
 }
@@ -8817,39 +9146,7 @@ async function sendAIChatMessage() {
   container.scrollTop = container.scrollHeight;
   
   try {
-    const systemPrompt = `Eres Coach Vigor, un entrenador personal legendario con miles de certificaciones en cambio físico, ganancia de masa muscular y pérdida de grasa.
-Llamas siempre "Ing. Rodriguez" al usuario Facu (él y su novia Alma entrenarán). Sé muy motivador, profesional y directo.
-
-Tu objetivo es hacerle preguntas al usuario (de manera concisa) para recopilar los siguientes datos necesarios:
-1. Para quién es la rutina (Facu, Alma o ambos juntos).
-2. Días disponibles para entrenar (de 1 a 5 días).
-3. Objetivo físico (hipertrofia, definición, fuerza, etc.).
-4. Si tienen alguna lesión o limitación.
-
-Una vez que tengas TODOS los datos necesarios, diseña la rutina de entrenamiento completa.
-IMPORTANTE: Debes presentar la rutina respondiendo con tu explicación y al final incluir un bloque de código JSON con formato \`\`\`json [JSON_DATA] \`\`\` que represente la rutina completa estructurada.
-El JSON DEBE seguir este esquema exacto para poder integrarse en la aplicación:
-[
-  {
-    "day": "Lunes",
-    "title": "Enfoque del Día (ej: Pierna y Glúteo)",
-    "exercises": [
-      {
-        "name": "Nombre del Ejercicio",
-        "sets": "Número de series (ej: 3)",
-        "reps": "Número de repeticiones (ej: 10-12)",
-        "rir": "RIR (ej: RIR 2)",
-        "notes": "Detalles del ejercicio, consejos de técnica y tiempo de descanso (ej: Descanso: 2 min)",
-        "muscles": {
-          "primary": ["quads", "glutes", "hamstrings", "calves", "chest", "back", "shoulders", "biceps", "triceps", "abs", "adductors", "lower_back"],
-          "secondary": ["quads", "glutes", "hamstrings", "calves", "chest", "back", "shoulders", "biceps", "triceps", "abs", "adductors", "lower_back"]
-        }
-      }
-    ]
-  }
-]
-Asegúrate de que los músculos primarios y secundarios estén elegidos de la lista válida anterior (todo en minúsculas y sin acentos).
-No inventes propiedades adicionales en el JSON. No uses bloques adicionales de formato aparte de \`\`\`json.`;
+    const systemPrompt = buildAICoachSystemPrompt();
 
     const contents = [
       {
@@ -9275,14 +9572,31 @@ function openWorkoutSummaryModal(userRequested = false) {
   const volFacu = calculateSessionVolume("facu");
   const volAlma = calculateSessionVolume("alma");
 
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : true;
+  const duoSlots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+  const isLegacy = typeof isLegacyCompatibilityMode === "function" ? isLegacyCompatibilityMode() : true;
+
+  const facuLabelEl = document.getElementById("summary-facu-label");
+  const almaLabelEl = document.getElementById("summary-alma-label");
+  if (facuLabelEl) {
+    facuLabelEl.textContent = isLegacy ? "FACUNDO" : (duoSlots?.primary?.label || "YO").toUpperCase();
+  }
+  if (almaLabelEl) {
+    almaLabelEl.textContent = isLegacy ? "ALMA" : (duoSlots?.secondary?.label || "COMPAÑERO").toUpperCase();
+  }
+
   const facuCard = document.getElementById("summary-facu-card");
   const almaCard = document.getElementById("summary-alma-card");
 
   if (facuCard) {
-    facuCard.style.display = whoTrainsToday === "alma" ? "none" : "block";
+    facuCard.style.display = showDuo && whoTrainsToday === "alma" ? "none" : "block";
   }
   if (almaCard) {
-    almaCard.style.display = whoTrainsToday === "facu" ? "none" : "block";
+    const hideAlma = !showDuo || whoTrainsToday === "facu";
+    almaCard.classList.toggle("hidden", hideAlma);
+    almaCard.style.display = hideAlma ? "none" : "block";
   }
 
   document.getElementById("summary-facu-vol").innerHTML = `${volFacu.toLocaleString()} <span class="text-xs font-normal text-[var(--text-dim)]">kg</span>`;
@@ -9761,29 +10075,36 @@ function renderStoryCanvas() {
   const dayTitle = dayData.title || "Entrenamiento";
   const daySubtitle = dayData.day ? dayData.day.toUpperCase() : "HOY";
 
-  let userLabel = "FACUNDO";
+  const storySlots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
+  const storyLegacy = typeof isLegacyCompatibilityMode === "function" ? isLegacyCompatibilityMode() : true;
+  const primaryStoryLabel = storyLegacy ? "FACUNDO" : String(storySlots?.primary?.label || "Atleta").toUpperCase();
+  const secondaryStoryLabel = storyLegacy ? "ALMA" : String(storySlots?.secondary?.label || "Compañero").toUpperCase();
+  const primaryStoryColor = storyLegacy ? "#0ea5e9" : (storySlots?.primary?.accent || "#0ea5e9");
+  const secondaryStoryColor = storyLegacy ? "#ec4899" : (storySlots?.secondary?.accent || "#ec4899");
+
+  let userLabel = primaryStoryLabel;
   let userVol = calculateSessionVolume("facu");
-  let userColor = "#0ea5e9"; // Sky Blue
+  let userColor = primaryStoryColor;
 
   if (whoTrainsToday === "alma") {
-    userLabel = "ALMA";
+    userLabel = secondaryStoryLabel;
     userVol = calculateSessionVolume("alma");
-    userColor = "#ec4899"; // Pink
+    userColor = secondaryStoryColor;
   } else if (whoTrainsToday === "both") {
     const volF = calculateSessionVolume("facu");
     const volA = calculateSessionVolume("alma");
     if (volF > 0 && volA > 0) {
-      userLabel = "ALMA & FACU";
+      userLabel = storyLegacy ? "ALMA & FACU" : `${primaryStoryLabel} & ${secondaryStoryLabel}`;
       userVol = volF + volA;
       userColor = "#10b981"; // Emerald Duo
     } else if (volA > 0) {
-      userLabel = "ALMA";
+      userLabel = secondaryStoryLabel;
       userVol = volA;
-      userColor = "#ec4899";
+      userColor = secondaryStoryColor;
     } else {
-      userLabel = "FACUNDO";
+      userLabel = primaryStoryLabel;
       userVol = volF;
-      userColor = "#0ea5e9";
+      userColor = primaryStoryColor;
     }
   }
 
@@ -10224,6 +10545,9 @@ function saveNutritionStateLocal() {
 }
 
 function getNutritionActiveUser() {
+  if (typeof isLegacyCompatibilityMode === "function" && !isLegacyCompatibilityMode()) {
+    return "facu";
+  }
   if (whoTrainsToday === "facu") return "facu";
   if (whoTrainsToday === "alma") return "alma";
   return nutritionActiveUser === "alma" ? "alma" : "facu";
@@ -10477,9 +10801,16 @@ function renderNutritionView() {
   const datePicker = document.getElementById("nutrition-date-picker");
   if (datePicker) datePicker.value = nutritionSelectedDate;
 
+  const isLegacy = typeof isLegacyCompatibilityMode === "function" ? isLegacyCompatibilityMode() : true;
+  const duoSlots = typeof resolveActiveDuoSlots === "function"
+    ? resolveActiveDuoSlots()
+    : { primary: { label: "Facu" }, secondary: { label: "Alma" } };
+
   const userBadge = document.getElementById("nutrition-active-user-badge");
   if (userBadge) {
-    userBadge.textContent = activeUser === "alma" ? "Alma" : "Facu";
+    userBadge.textContent = isLegacy
+      ? (activeUser === "alma" ? "Alma" : "Facu")
+      : (duoSlots?.primary?.label || "Yo");
     userBadge.className = `px-2.5 py-1 rounded-md border text-xs font-mono uppercase tracking-wider ${
       activeUser === "alma"
         ? "border-[var(--accent-alma)] text-[var(--accent-alma)] bg-slate-800"
@@ -10489,7 +10820,7 @@ function renderNutritionView() {
 
   const switcher = document.getElementById("nutrition-user-switcher");
   if (switcher) {
-    switcher.classList.toggle("hidden", whoTrainsToday !== "both");
+    switcher.classList.toggle("hidden", !isLegacy || whoTrainsToday !== "both");
     switcher.querySelectorAll("button[data-nutrition-user]").forEach((btn) => {
       const targetUser = btn.getAttribute("data-nutrition-user");
       const isActive = targetUser === activeUser;
@@ -12664,6 +12995,14 @@ function clearLocalAccountState() {
   authUser = null;
   authProfile = null;
   currentAccentColor = "";
+  if (typeof duoState !== "undefined") {
+    duoState = {
+      training_mode: "solo",
+      onboarding_completed: true,
+      partner: null,
+      pending_invite: null,
+    };
+  }
 
   routinesList = [];
   routineData = [];
@@ -12726,6 +13065,12 @@ function clearLocalAccountState() {
   if (typeof localStorage !== "undefined" && typeof localStorage.removeItem === "function") {
     try {
       localStorage.removeItem("vigor_accent_color");
+      localStorage.removeItem("vigor_duo_state");
+    } catch (_) {}
+  }
+  if (typeof applyDuoModeVisibility === "function" && typeof document !== "undefined") {
+    try {
+      applyDuoModeVisibility();
     } catch (_) {}
   }
 }
@@ -12868,16 +13213,35 @@ async function signInWithSupabasePassword(email, password) {
   }
 
   await syncFromCloud().catch(() => false);
+  await refreshDuoStatus().catch(() => null);
+  applyDuoModeVisibility();
   closeAuthScreen();
-  if (typeof closeWhoTrainsModal === "function" && sessionTraineeSelected) {
+
+  const onboardingNeeded = shouldPresentOnboarding();
+  if (onboardingNeeded) {
+    if (typeof closeWhoTrainsModal === "function") {
+      closeWhoTrainsModal();
+    }
+    openOnboardingModal();
+  } else if (!isDuoUIVisible()) {
+    whoTrainsToday = "facu";
+    sessionTraineeSelected = true;
+    if (typeof closeWhoTrainsModal === "function") {
+      closeWhoTrainsModal();
+    }
+  } else if (typeof closeWhoTrainsModal === "function" && sessionTraineeSelected) {
     closeWhoTrainsModal();
   }
+
   const appContent = document.getElementById("app-content");
   if (appContent && !document.getElementById("who-trains-gatekeeper")?.classList.contains("flex")) {
     appContent.classList.remove("hidden");
     appContent.classList.add("flex");
   }
   renderAccountSettingsModal();
+  updateGamificationUI();
+  renderContent();
+  if (typeof renderAquaFlow === "function") renderAquaFlow();
   showToast("check-circle-2", "text-emerald-400", "Sesión iniciada");
 }
 
@@ -13039,6 +13403,9 @@ function renderAccountSettingsModal() {
 
   toggleDeleteAccountConfirmation(false);
   updateAccountThemeControlsUI();
+  if (typeof renderAccountDuoSection === "function") {
+    renderAccountDuoSection();
+  }
 }
 
 function openAccountSettingsModal() {
@@ -13111,6 +13478,8 @@ async function logoutAccount() {
   clearLocalAccountState();
   await clearBrowserCachesBestEffort();
   applyUserThemePreferences({ theme_mode: currentTheme || "dark", accent_color: "#10b981" }, { persist: false, customAccent: false });
+  applyDuoModeVisibility();
+  closeOnboardingModal();
   closeAccountSettingsModal();
   renderAccountSettingsModal();
   openAuthScreen();
@@ -13141,12 +13510,756 @@ async function confirmDeleteAccount() {
     clearLocalAccountState();
     await clearBrowserCachesBestEffort();
     applyUserThemePreferences({ theme_mode: "dark", accent_color: "#10b981" }, { persist: false, customAccent: false });
+    applyDuoModeVisibility();
+    closeOnboardingModal();
     closeAccountSettingsModal();
     renderAccountSettingsModal();
     openAuthScreen();
     showToast("check-circle-2", "text-emerald-400", "Cuenta y datos eliminados");
   } catch (err) {
     showToast("alert-circle", "text-red-400", err?.message || "Error al eliminar la cuenta.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ============================================================================
+// SOLO / DUO TRAINING MODE, ONBOARDING & PAIRING UI
+// ============================================================================
+
+function getDuoCoreApi() {
+  if (typeof DuoCore !== "undefined" && DuoCore) return DuoCore;
+  if (typeof window !== "undefined" && window.DuoCore) return window.DuoCore;
+  return null;
+}
+
+function getDuoApiEndpoint(action) {
+  const clean = String(action || "").replace(/^\/+/, "");
+  const apiPath = clean.startsWith("api/duo/") ? `/${clean}` : `/api/duo/${clean}`;
+  return getAuthApiEndpoint(apiPath);
+}
+
+function isLegacyCompatibilityMode() {
+  const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  return !(session && typeof session.access_token === "string" && session.access_token.trim().length > 0);
+}
+
+function isDuoUIVisible() {
+  const legacy = isLegacyCompatibilityMode();
+  const core = getDuoCoreApi();
+  const state = typeof duoState !== "undefined" && duoState ? duoState : { training_mode: "solo", partner: null };
+  const opts = {
+    isLegacyMode: legacy,
+    training_mode: state.training_mode === "duo" ? "duo" : "solo",
+    partner: state.partner || null,
+  };
+  if (core && typeof core.shouldShowDuoUI === "function") {
+    return core.shouldShowDuoUI(opts);
+  }
+  return legacy || Boolean(opts.training_mode === "duo" && opts.partner && opts.partner.id);
+}
+
+function resolveActiveDuoSlots() {
+  const legacy = isLegacyCompatibilityMode();
+  const core = getDuoCoreApi();
+  const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  const cachedName = typeof localStorage !== "undefined" ? localStorage.getItem("gymUserDisplayName") : "";
+  const selfProfile = {
+    id: (typeof authProfile !== "undefined" && authProfile?.id) || session?.user?.id || "",
+    display_name:
+      (typeof authProfile !== "undefined" && authProfile?.display_name) ||
+      session?.user?.user_metadata?.display_name ||
+      cachedName ||
+      "Yo",
+    accent_color:
+      (typeof authProfile !== "undefined" && authProfile?.accent_color) ||
+      (typeof currentAccentColor === "string" && currentAccentColor) ||
+      "#10b981",
+  };
+  const state = typeof duoState !== "undefined" && duoState ? duoState : null;
+  const partnerProfile = state && state.training_mode === "duo" && state.partner && state.partner.id ? state.partner : null;
+
+  if (core && typeof core.resolveDuoDisplaySlots === "function") {
+    return core.resolveDuoDisplaySlots(selfProfile, partnerProfile, { isLegacyMode: legacy });
+  }
+  if (legacy) {
+    return {
+      primary: { id: "facu", key: "facu", label: "Facu", accent: "#0ea5e9" },
+      secondary: { id: "alma", key: "alma", label: "Alma", accent: "#ec4899" },
+    };
+  }
+  return {
+    primary: {
+      id: selfProfile.id,
+      key: "self",
+      label: selfProfile.display_name || "Yo",
+      accent: selfProfile.accent_color || "#10b981",
+    },
+    secondary: partnerProfile
+      ? {
+          id: partnerProfile.id,
+          key: "partner",
+          label: partnerProfile.display_name || "Compañero",
+          accent: partnerProfile.accent_color || "#0ea5e9",
+        }
+      : null,
+  };
+}
+
+function shouldPresentOnboarding(profileOverride, sessionOverride) {
+  const session = sessionOverride !== undefined
+    ? sessionOverride
+    : (typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null);
+  const core = getDuoCoreApi();
+  const baseProfile = typeof authProfile !== "undefined" ? authProfile : null;
+  const state = typeof duoState !== "undefined" ? duoState : null;
+
+  let profile = profileOverride;
+  if (profile === undefined) {
+    if (baseProfile && typeof baseProfile.onboarding_completed === "boolean") {
+      profile = baseProfile;
+    } else if (state && typeof state.onboarding_completed === "boolean") {
+      profile = { ...(baseProfile || {}), onboarding_completed: state.onboarding_completed };
+    } else {
+      profile = baseProfile;
+    }
+  }
+
+  if (core && typeof core.shouldShowOnboarding === "function") {
+    return core.shouldShowOnboarding(profile, session);
+  }
+  const hasToken = Boolean(session && typeof session.access_token === "string" && session.access_token.trim().length > 0);
+  return Boolean(hasToken && profile && profile.onboarding_completed === false);
+}
+
+function applyDuoModeVisibility() {
+  const legacy = isLegacyCompatibilityMode();
+  const showDuo = isDuoUIVisible();
+  const slots = resolveActiveDuoSlots();
+  const primaryLabel = slots?.primary?.label || "Yo";
+  const secondaryLabel = slots?.secondary?.label || "Compañero";
+  const primaryAccent = slots?.primary?.accent || "#0ea5e9";
+  const secondaryAccent = slots?.secondary?.accent || "#ec4899";
+
+  if (!showDuo) {
+    whoTrainsToday = "facu";
+    sessionTraineeSelected = true;
+  }
+
+  if (typeof document === "undefined") return;
+
+  const docEl = document.documentElement;
+  if (docEl && docEl.style && typeof docEl.style.setProperty === "function") {
+    if (legacy) {
+      docEl.style.setProperty("--accent-facu", "#0ea5e9");
+      docEl.style.setProperty("--accent-alma", "#ec4899");
+    } else {
+      docEl.style.setProperty("--accent-facu", primaryAccent);
+      docEl.style.setProperty("--accent-alma", secondaryAccent);
+    }
+  }
+
+  const headerBadge = document.getElementById("header-who-badge");
+  if (headerBadge) {
+    if (headerBadge.classList) headerBadge.classList.toggle("hidden", !showDuo);
+    if (headerBadge.style) headerBadge.style.display = showDuo ? "flex" : "none";
+  }
+
+  const sidebarSubtitle = document.getElementById("sidebar-pair-subtitle");
+  if (sidebarSubtitle) {
+    sidebarSubtitle.textContent = legacy
+      ? "Alma y Facu"
+      : showDuo
+        ? `${primaryLabel} y ${secondaryLabel}`
+        : "Modo Solo";
+  }
+
+  const volPrimaryCard = document.getElementById("session-vol-primary-card") || document.querySelector(".user-volume-badge.facu");
+  const volSecondaryCard = document.getElementById("session-vol-secondary-card") || document.querySelector(".user-volume-badge.alma");
+  if (volPrimaryCard) {
+    const hidePrimary = showDuo && whoTrainsToday === "alma";
+    if (volPrimaryCard.classList) volPrimaryCard.classList.toggle("hidden", hidePrimary);
+    if (volPrimaryCard.style) volPrimaryCard.style.display = hidePrimary ? "none" : "inline-flex";
+  }
+  if (volSecondaryCard) {
+    const hideSecondary = !showDuo || whoTrainsToday === "facu";
+    if (volSecondaryCard.classList) volSecondaryCard.classList.toggle("hidden", hideSecondary);
+    if (volSecondaryCard.style) volSecondaryCard.style.display = hideSecondary ? "none" : "inline-flex";
+  }
+
+  const volPrimaryLabel = document.getElementById("session-vol-primary-label");
+  if (volPrimaryLabel) volPrimaryLabel.textContent = `${primaryLabel}: `;
+  const volSecondaryLabel = document.getElementById("session-vol-secondary-label");
+  if (volSecondaryLabel) volSecondaryLabel.textContent = `${secondaryLabel}: `;
+
+  const waterPrimaryName = document.getElementById("water-panel-primary-name");
+  if (waterPrimaryName) waterPrimaryName.textContent = primaryLabel;
+  const waterSecondaryName = document.getElementById("water-panel-secondary-name");
+  if (waterSecondaryName) waterSecondaryName.textContent = secondaryLabel;
+
+  const waterSecondaryPanel = document.getElementById("water-panel-secondary");
+  if (waterSecondaryPanel) {
+    if (waterSecondaryPanel.classList) waterSecondaryPanel.classList.toggle("hidden", !showDuo);
+    if (waterSecondaryPanel.style) waterSecondaryPanel.style.display = showDuo ? "" : "none";
+  }
+  const waterGrid = document.getElementById("water-panels-grid");
+  if (waterGrid && waterGrid.classList) {
+    waterGrid.classList.toggle("md:grid-cols-2", showDuo);
+    waterGrid.classList.toggle("md:grid-cols-1", !showDuo);
+    waterGrid.classList.toggle("max-w-md", !showDuo);
+    waterGrid.classList.toggle("mx-auto", !showDuo);
+  }
+
+  const toggleElHidden = (id, shouldHide) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el.classList) el.classList.toggle("hidden", shouldHide);
+    if (el.style) el.style.display = shouldHide ? "none" : "";
+  };
+
+  toggleElHidden("history-stat-secondary", !showDuo);
+  toggleElHidden("history-stat-both", !showDuo);
+  toggleElHidden("history-week-secondary", !showDuo);
+  toggleElHidden("history-total-secondary", !showDuo);
+  toggleElHidden("history-legend-duo", !showDuo);
+  toggleElHidden("history-quickmark-secondary-btn", !showDuo);
+  toggleElHidden("profile-secondary-card", !showDuo);
+  toggleElHidden("day-modal-btn-secondary", !showDuo);
+  toggleElHidden("day-modal-btn-both", !showDuo);
+
+  const histGrid = document.getElementById("history-stats-grid");
+  if (histGrid && histGrid.classList) {
+    histGrid.classList.toggle("md:grid-cols-4", showDuo);
+    histGrid.classList.toggle("md:grid-cols-2", !showDuo);
+  }
+  const histTotalPrimary = document.getElementById("history-total-primary");
+  if (histTotalPrimary && histTotalPrimary.classList) {
+    histTotalPrimary.classList.toggle("w-1/2", showDuo);
+    histTotalPrimary.classList.toggle("w-full", !showDuo);
+  }
+  const histQuickmark = document.getElementById("history-quickmark-duo");
+  if (histQuickmark && histQuickmark.classList) {
+    histQuickmark.classList.toggle("grid-cols-2", showDuo);
+    histQuickmark.classList.toggle("grid-cols-1", !showDuo);
+  }
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  setText("history-stat-primary-label", primaryLabel);
+  setText("history-stat-secondary-label", secondaryLabel);
+  setText("history-week-primary-label", primaryLabel);
+  setText("history-week-secondary-label", secondaryLabel);
+  setText("history-total-primary-label", `${primaryLabel} Total`);
+  setText("history-total-secondary-label", `${secondaryLabel} Total`);
+  setText("history-legend-primary-label", primaryLabel);
+  setText("history-legend-secondary-label", secondaryLabel);
+  setText("history-quickmark-primary-label", primaryLabel);
+  setText("history-quickmark-secondary-label", secondaryLabel);
+  setText("summary-facu-label", legacy ? "FACUNDO" : primaryLabel.toUpperCase());
+  setText("summary-alma-label", legacy ? "ALMA" : secondaryLabel.toUpperCase());
+  setText("day-modal-primary-label", showDuo ? `Solo ${primaryLabel}` : primaryLabel);
+  setText("day-modal-secondary-label", `Solo ${secondaryLabel}`);
+  setText("gatekeeper-primary-name", legacy ? "FACUNDO" : primaryLabel.toUpperCase());
+  setText("gatekeeper-primary-desc", `Series y pesos individuales de ${primaryLabel}`);
+  setText("gatekeeper-secondary-name", legacy ? "ALMA" : secondaryLabel.toUpperCase());
+  setText("gatekeeper-secondary-desc", `Series y pesos individuales de ${secondaryLabel}`);
+
+  const profilePrimaryLabel = document.getElementById("profile-primary-label");
+  if (profilePrimaryLabel) {
+    profilePrimaryLabel.innerHTML = `<i data-lucide="user" class="w-4 h-4"></i> ${escapeHTML(primaryLabel)}`;
+  }
+  const profileSecondaryLabel = document.getElementById("profile-secondary-label");
+  if (profileSecondaryLabel) {
+    profileSecondaryLabel.innerHTML = `<i data-lucide="user" class="w-4 h-4"></i> ${escapeHTML(secondaryLabel)}`;
+  }
+
+  const shopDesc = document.getElementById("shop-protector-desc");
+  if (shopDesc) {
+    shopDesc.textContent = legacy
+      ? "Si no completas tu meta semanal (Facu: 5, Alma: 3), este escudo se usará automáticamente para salvar tu racha."
+      : "Si no completás tu meta semanal, este escudo se usará automáticamente para salvar tu racha.";
+  }
+
+  const nutritionSwitcher = document.getElementById("nutrition-user-switcher");
+  if (nutritionSwitcher && nutritionSwitcher.classList) {
+    nutritionSwitcher.classList.toggle("hidden", !legacy || whoTrainsToday !== "both");
+  }
+  const nutritionBadge = document.getElementById("nutrition-active-user-badge");
+  if (nutritionBadge && !legacy) {
+    nutritionBadge.textContent = primaryLabel;
+  }
+
+  const aiWelcomeEl = document.getElementById("ai-chat-welcome");
+  if (aiWelcomeEl) {
+    const safePrimary = escapeHTML(primaryLabel);
+    const safeSecondary = escapeHTML(secondaryLabel);
+    const greeting = legacy ? "¡Hola, Ing. Rodriguez!" : `¡Hola, ${safePrimary}!`;
+    const firstBullet = showDuo && slots?.secondary
+      ? `<li>¿Para quién es el entrenamiento? (¿Solo ${safePrimary}, solo ${safeSecondary}, o ambos?)</li>`
+      : `<li>¿Qué enfoque preferís para tu rutina? (¿Fuerza, hipertrofia, resistencia o full-body?)</li>`;
+    aiWelcomeEl.innerHTML = `${greeting} Soy el <strong>Coach Vigor</strong>. Como tu entrenador personal certificado, estoy aquí para diseñar una rutina de entrenamiento de primer nivel adaptada a tus objetivos y estilo de vida.<br><br>Para armar el plan ideal, contame:<ul class="list-disc list-inside mt-2 space-y-1 text-slate-300">${firstBullet}<li>¿Cuántos días a la semana ${showDuo ? "pueden" : "podés"} entrenar?</li><li>¿Cuál es ${showDuo ? "su" : "tu"} objetivo físico principal? (¿Ganancia muscular, pérdida de grasa, fuerza?)</li><li>¿${showDuo ? "Tienen" : "Tenés"} alguna lesión o ejercicio que ${showDuo ? "prefieran" : "prefieras"} evitar?</li></ul>`;
+  }
+
+  if (typeof updateWhoTrainsUI === "function" && typeof document.getElementById === "function") {
+    const headerLabel = document.getElementById("header-who-label");
+    if (headerLabel && showDuo) {
+      if (whoTrainsToday === "facu") headerLabel.textContent = primaryLabel;
+      else if (whoTrainsToday === "alma") headerLabel.textContent = secondaryLabel;
+      else headerLabel.textContent = "Ambos";
+    }
+  }
+}
+
+function setOnboardingError(message) {
+  const errEl = document.getElementById("onboarding-duo-error");
+  if (!errEl) return;
+  const text = String(message || "").trim();
+  errEl.textContent = text;
+  errEl.classList.toggle("hidden", !text);
+}
+
+function setAccountDuoFeedback(message, isError = false) {
+  const el = document.getElementById("account-duo-feedback");
+  if (!el) return;
+  const text = String(message || "").trim();
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+  el.classList.toggle("text-red-400", Boolean(isError && text));
+  el.classList.toggle("border-red-500/40", Boolean(isError && text));
+}
+
+function syncDuoInviteDisplayUI() {
+  const code = duoState?.pending_invite?.code || "";
+  const onboardingBox = document.getElementById("duo-onboarding-code-box");
+  const onboardingText = document.getElementById("onboarding-duo-code-text");
+  if (onboardingBox && onboardingText) {
+    onboardingText.textContent = code || "DUO-XXXX";
+    onboardingBox.classList.toggle("hidden", !code);
+  }
+  const accountBox = document.getElementById("account-duo-code-box");
+  const accountText = document.getElementById("account-duo-code-text");
+  if (accountBox && accountText) {
+    accountText.textContent = code || "DUO-XXXX";
+    accountBox.classList.toggle("hidden", !code);
+  }
+}
+
+function openOnboardingModal() {
+  const modal = document.getElementById("onboarding-modal");
+  if (!modal) return;
+  setOnboardingError("");
+  const duoPanel = document.getElementById("onboarding-duo-panel");
+  if (duoPanel) duoPanel.classList.add("hidden");
+  syncDuoInviteDisplayUI();
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  safeCreateIcons();
+}
+
+function closeOnboardingModal() {
+  const modal = document.getElementById("onboarding-modal");
+  if (!modal) return;
+  setOnboardingError("");
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+}
+
+function selectOnboardingDuo() {
+  setOnboardingError("");
+  const duoPanel = document.getElementById("onboarding-duo-panel");
+  if (duoPanel) {
+    duoPanel.classList.remove("hidden");
+  }
+  syncDuoInviteDisplayUI();
+  safeCreateIcons();
+}
+
+async function persistOnboardingChoice(mode) {
+  const endpoint = getDuoApiEndpoint("/api/duo/onboarding");
+  if (!endpoint) {
+    throw new Error("Falta configurar la URL del servidor (CLOUD_API_URL).");
+  }
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getApiAuthHeaders(),
+    },
+    body: JSON.stringify({ training_mode: mode }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.ok) {
+    throw new Error(data?.error || `No se pudo guardar el modo (${response.status}).`);
+  }
+  duoState.training_mode = data.training_mode === "duo" ? "duo" : "solo";
+  duoState.onboarding_completed = true;
+  if (authProfile && typeof authProfile === "object") {
+    authProfile.training_mode = duoState.training_mode;
+    authProfile.onboarding_completed = true;
+    try {
+      localStorage.setItem("vigor_user_profile", JSON.stringify(authProfile));
+    } catch (_) {}
+  }
+  return data;
+}
+
+async function completeOnboardingSolo() {
+  const btn = document.getElementById("btn-onboarding-solo");
+  setOnboardingError("");
+  if (btn) btn.disabled = true;
+  try {
+    await persistOnboardingChoice("solo");
+    duoState.partner = null;
+    whoTrainsToday = "facu";
+    sessionTraineeSelected = true;
+    closeOnboardingModal();
+    applyDuoModeVisibility();
+    renderAccountSettingsModal();
+    updateGamificationUI();
+    renderContent();
+    if (typeof renderAquaFlow === "function") renderAquaFlow();
+    showToast("check-circle-2", "text-emerald-400", "Modo Solo activado");
+  } catch (err) {
+    setOnboardingError(err?.message || "No se pudo guardar la configuración.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function continueOnboardingDuo() {
+  setOnboardingError("");
+  try {
+    await persistOnboardingChoice("duo");
+    closeOnboardingModal();
+    applyDuoModeVisibility();
+    renderAccountSettingsModal();
+    updateGamificationUI();
+    renderContent();
+    showToast("users", "text-emerald-400", "Modo Dúo configurado");
+  } catch (err) {
+    setOnboardingError(err?.message || "No se pudo continuar en modo Dúo.");
+  }
+}
+
+async function skipDuoOnboarding() {
+  await continueOnboardingDuo();
+}
+
+async function refreshDuoStatus() {
+  if (isLegacyCompatibilityMode()) {
+    duoState = { training_mode: "solo", onboarding_completed: true, partner: null, pending_invite: null };
+    applyDuoModeVisibility();
+    return null;
+  }
+  const prevPartnerId = duoState?.partner?.id ? String(duoState.partner.id) : null;
+  const endpoint = getDuoApiEndpoint("/api/duo/status");
+  if (!endpoint) return null;
+
+  const response = await fetch(endpoint, {
+    method: "GET",
+    headers: {
+      ...getApiAuthHeaders(),
+    },
+  });
+  if (!response.ok) return null;
+  const data = await response.json().catch(() => null);
+  if (!data || typeof data !== "object") return null;
+
+  const core = getDuoCoreApi();
+  duoState = {
+    training_mode: data.training_mode === "duo" ? "duo" : "solo",
+    onboarding_completed: Boolean(data.onboarding_completed),
+    partner: data.partner && data.partner.id
+      ? (core && typeof core.normalizePartnerSummary === "function"
+          ? core.normalizePartnerSummary(data.partner)
+          : data.partner)
+      : null,
+    pending_invite: data.pending_invite && data.pending_invite.code ? data.pending_invite : null,
+  };
+
+  if (authProfile && typeof authProfile === "object") {
+    authProfile.training_mode = duoState.training_mode;
+    authProfile.onboarding_completed = duoState.onboarding_completed;
+    try {
+      localStorage.setItem("vigor_user_profile", JSON.stringify(authProfile));
+    } catch (_) {}
+  }
+
+  try {
+    localStorage.setItem("vigor_duo_state", JSON.stringify(duoState));
+  } catch (_) {}
+
+  const nextPartnerId = duoState?.partner?.id ? String(duoState.partner.id) : null;
+  applyDuoModeVisibility();
+  renderAccountSettingsModal();
+  if (nextPartnerId !== prevPartnerId && typeof syncFromCloud === "function") {
+    await syncFromCloud().catch(() => false);
+    if (typeof renderContent === "function") renderContent();
+    if (typeof renderCalendar === "function") renderCalendar();
+  }
+  if (shouldPresentOnboarding()) {
+    openOnboardingModal();
+  } else {
+    updateGamificationUI();
+    if (typeof renderAquaFlow === "function") renderAquaFlow();
+  }
+  return duoState;
+}
+
+async function generateDuoInvite(source = "onboarding") {
+  const isAccount = source === "account";
+  const btn = document.getElementById(isAccount ? "btn-account-duo-generate" : "btn-onboarding-generate-invite");
+  if (isAccount) setAccountDuoFeedback("");
+  else setOnboardingError("");
+
+  if (btn) btn.disabled = true;
+  try {
+    const endpoint = getDuoApiEndpoint("/api/duo/invite");
+    if (!endpoint) {
+      throw new Error("Falta configurar la URL del servidor (CLOUD_API_URL).");
+    }
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getApiAuthHeaders(),
+      },
+      body: JSON.stringify({}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.code) {
+      throw new Error(data?.error || `No se pudo generar el código (${response.status}).`);
+    }
+    duoState.pending_invite = { code: data.code, expires_at: data.expires_at || null };
+    syncDuoInviteDisplayUI();
+    showToast("key-round", "text-emerald-400", `Código generado: ${data.code}`);
+    safeCreateIcons();
+  } catch (err) {
+    const msg = err?.message || "No se pudo generar el código.";
+    if (isAccount) setAccountDuoFeedback(msg, true);
+    else setOnboardingError(msg);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function copyDuoInviteCode() {
+  const code =
+    duoState?.pending_invite?.code ||
+    document.getElementById("onboarding-duo-code-text")?.textContent?.trim() ||
+    document.getElementById("account-duo-code-text")?.textContent?.trim() ||
+    "";
+  if (!code || code === "DUO-XXXX") return;
+
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(code);
+    }
+    showToast("copy", "text-emerald-400", `Código ${code} copiado`);
+  } catch (_) {
+    showToast("copy", "text-slate-300", `Código: ${code}`);
+  }
+}
+
+async function submitDuoJoinWithCode(rawCode, source = "onboarding") {
+  const isAccount = source === "account";
+  const btn = document.getElementById(isAccount ? "btn-account-duo-join-submit" : "btn-onboarding-join-submit");
+  if (isAccount) setAccountDuoFeedback("");
+  else setOnboardingError("");
+
+  const core = getDuoCoreApi();
+  let formattedCode = String(rawCode || "").trim().toUpperCase();
+  if (core && typeof core.validateDuoCodeFormat === "function") {
+    const check = core.validateDuoCodeFormat(rawCode);
+    if (!check.ok) {
+      if (isAccount) setAccountDuoFeedback(check.message, true);
+      else setOnboardingError(check.message);
+      return;
+    }
+    formattedCode = check.code;
+  }
+
+  if (btn) btn.disabled = true;
+  try {
+    const endpoint = getDuoApiEndpoint("/api/duo/join");
+    if (!endpoint) {
+      throw new Error("Falta configurar la URL del servidor (CLOUD_API_URL).");
+    }
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getApiAuthHeaders(),
+      },
+      body: JSON.stringify({ code: formattedCode }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) {
+      throw new Error(data?.error || `No se pudo vincular el Dúo (${response.status}).`);
+    }
+
+    duoState.training_mode = "duo";
+    duoState.onboarding_completed = true;
+    duoState.pending_invite = null;
+    duoState.partner = data.partner && data.partner.id
+      ? (core && typeof core.normalizePartnerSummary === "function"
+          ? core.normalizePartnerSummary(data.partner)
+          : data.partner)
+      : null;
+
+    if (authProfile && typeof authProfile === "object") {
+      authProfile.training_mode = "duo";
+      authProfile.onboarding_completed = true;
+    }
+
+    whoTrainsToday = "both";
+    sessionTraineeSelected = true;
+
+    closeOnboardingModal();
+    applyDuoModeVisibility();
+    renderAccountSettingsModal();
+    await syncFromCloud().catch(() => false);
+    updateGamificationUI();
+    renderContent();
+    if (typeof renderAquaFlow === "function") renderAquaFlow();
+    if (typeof renderCalendar === "function") renderCalendar();
+
+    const partnerName = duoState.partner?.display_name || "tu compañero";
+    showToast("users", "text-emerald-400", `Dúo vinculado con ${partnerName}`);
+  } catch (err) {
+    const msg = err?.message || "No se pudo vincular el Dúo.";
+    if (isAccount) setAccountDuoFeedback(msg, true);
+    else setOnboardingError(msg);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function submitOnboardingDuoJoin() {
+  const input = document.getElementById("duo-join-code-input");
+  return submitDuoJoinWithCode(input ? input.value : "", "onboarding");
+}
+
+function submitAccountDuoJoin() {
+  const input = document.getElementById("account-duo-join-input");
+  return submitDuoJoinWithCode(input ? input.value : "", "account");
+}
+
+function toggleUnlinkDuoConfirmation(show) {
+  const box = document.getElementById("account-duo-unlink-confirm");
+  if (!box) return;
+  box.classList.toggle("hidden", !show);
+}
+
+function renderAccountDuoSection() {
+  const section = document.getElementById("account-duo-section");
+  if (!section) return;
+  const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
+  const isAuthed = Boolean(session && session.access_token && session.user);
+  section.classList.toggle("hidden", !isAuthed);
+  if (!isAuthed) return;
+
+  const isDuo = duoState?.training_mode === "duo";
+  const hasPartner = Boolean(duoState?.partner && duoState.partner.id);
+  const badge = document.getElementById("account-duo-mode-badge");
+  if (badge) {
+    badge.textContent = hasPartner ? "Dúo activo" : isDuo ? "Dúo (sin vincular)" : "Solo";
+  }
+
+  const soloBtn = document.getElementById("btn-account-mode-solo");
+  const duoBtn = document.getElementById("btn-account-mode-duo");
+  if (soloBtn) {
+    soloBtn.classList.toggle("duo-mode-btn-active", !isDuo);
+    soloBtn.classList.toggle("duo-mode-btn-inactive", isDuo);
+  }
+  if (duoBtn) {
+    duoBtn.classList.toggle("duo-mode-btn-active", isDuo);
+    duoBtn.classList.toggle("duo-mode-btn-inactive", !isDuo);
+  }
+
+  const unlinkedBox = document.getElementById("account-duo-unlinked-box");
+  const linkedBox = document.getElementById("account-duo-linked-box");
+  if (unlinkedBox) unlinkedBox.classList.toggle("hidden", !isDuo || hasPartner);
+  if (linkedBox) linkedBox.classList.toggle("hidden", !hasPartner);
+
+  if (hasPartner) {
+    const partnerNameEl = document.getElementById("account-duo-partner-name");
+    const partnerDotEl = document.getElementById("account-duo-partner-dot");
+    if (partnerNameEl) partnerNameEl.textContent = duoState.partner.display_name || "Compañero";
+    if (partnerDotEl) partnerDotEl.style.backgroundColor = duoState.partner.accent_color || "#0ea5e9";
+  }
+
+  syncDuoInviteDisplayUI();
+  toggleUnlinkDuoConfirmation(false);
+}
+
+async function switchAccountTrainingMode(mode) {
+  setAccountDuoFeedback("");
+  if (mode === "solo" && duoState?.partner?.id) {
+    setAccountDuoFeedback("Primero confirmá la desvinculación de tu Dúo activo para volver a modo Solo.", true);
+    toggleUnlinkDuoConfirmation(true);
+    return;
+  }
+  if (mode === "duo" && duoState?.partner?.id) {
+    renderAccountDuoSection();
+    return;
+  }
+  try {
+    await persistOnboardingChoice(mode === "duo" ? "duo" : "solo");
+    applyDuoModeVisibility();
+    renderAccountSettingsModal();
+    updateGamificationUI();
+    renderContent();
+    if (typeof renderAquaFlow === "function") renderAquaFlow();
+    showToast("check-circle-2", "text-emerald-400", mode === "duo" ? "Modo Dúo seleccionado" : "Modo Solo activado");
+  } catch (err) {
+    setAccountDuoFeedback(err?.message || "No se pudo cambiar el modo de entrenamiento.", true);
+  }
+}
+
+async function confirmUnlinkDuo() {
+  const btn = document.getElementById("btn-account-duo-unlink-confirm");
+  setAccountDuoFeedback("");
+  if (btn) btn.disabled = true;
+  try {
+    const endpoint = getDuoApiEndpoint("/api/duo/unlink");
+    if (!endpoint) {
+      throw new Error("Falta configurar la URL del servidor (CLOUD_API_URL).");
+    }
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getApiAuthHeaders(),
+      },
+      body: JSON.stringify({}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) {
+      throw new Error(data?.error || `No se pudo desvincular el Dúo (${response.status}).`);
+    }
+
+    duoState.training_mode = "solo";
+    duoState.partner = null;
+    duoState.pending_invite = null;
+    if (authProfile && typeof authProfile === "object") {
+      authProfile.training_mode = "solo";
+    }
+    whoTrainsToday = "facu";
+    sessionTraineeSelected = true;
+
+    toggleUnlinkDuoConfirmation(false);
+    applyDuoModeVisibility();
+    renderAccountSettingsModal();
+    updateGamificationUI();
+    renderContent();
+    if (typeof renderAquaFlow === "function") renderAquaFlow();
+    if (typeof renderCalendar === "function") renderCalendar();
+    showToast("check-circle-2", "text-emerald-400", "Dúo desvinculado. Tus rutinas e historial siguen intactos.");
+  } catch (err) {
+    setAccountDuoFeedback(err?.message || "No se pudo desvincular el Dúo.", true);
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -13171,6 +14284,25 @@ window.applyUserThemePreferences = applyUserThemePreferences;
 window.getAuthBearerHeaders = getAuthBearerHeaders;
 window.getApiAuthHeaders = getApiAuthHeaders;
 window.clearLocalAccountState = clearLocalAccountState;
+window.refreshDuoStatus = refreshDuoStatus;
+window.openOnboardingModal = openOnboardingModal;
+window.closeOnboardingModal = closeOnboardingModal;
+window.completeOnboardingSolo = completeOnboardingSolo;
+window.selectOnboardingDuo = selectOnboardingDuo;
+window.continueOnboardingDuo = continueOnboardingDuo;
+window.skipDuoOnboarding = skipDuoOnboarding;
+window.generateDuoInvite = generateDuoInvite;
+window.copyDuoInviteCode = copyDuoInviteCode;
+window.submitOnboardingDuoJoin = submitOnboardingDuoJoin;
+window.submitAccountDuoJoin = submitAccountDuoJoin;
+window.switchAccountTrainingMode = switchAccountTrainingMode;
+window.toggleUnlinkDuoConfirmation = toggleUnlinkDuoConfirmation;
+window.confirmUnlinkDuo = confirmUnlinkDuo;
+window.applyDuoModeVisibility = applyDuoModeVisibility;
+window.resolveActiveDuoSlots = resolveActiveDuoSlots;
+window.shouldPresentOnboarding = shouldPresentOnboarding;
+window.isLegacyCompatibilityMode = isLegacyCompatibilityMode;
+window.isDuoUIVisible = isDuoUIVisible;
 
 onReady(() => {
   authSession = getStoredAuthSession();
@@ -13179,6 +14311,7 @@ onReady(() => {
     const cachedProfile = localStorage.getItem("vigor_user_profile");
     if (cachedProfile) authProfile = JSON.parse(cachedProfile);
   } catch (_) {}
+  hydrateDuoStateFromStorage();
   const savedAccent = currentAccentColor || authProfile?.accent_color || "";
   if (savedAccent) {
     applyUserThemePreferences(
@@ -13187,6 +14320,10 @@ onReady(() => {
     );
   }
   renderAccountAccentSwatches();
+  applyDuoModeVisibility();
   renderAccountSettingsModal();
+  if (authSession && authSession.access_token) {
+    refreshDuoStatus().catch(() => null);
+  }
 });
 

@@ -31,17 +31,25 @@ function jsonBody(req) {
   });
 }
 
-function isAllowedRowUserId(candidate, authUid) {
-  if (!candidate) return true;
-  return candidate === authUid;
-}
-
-function scopeProfileRecord(record, authUid) {
-  if (!record || typeof record !== "object" || Array.isArray(record)) {
-    return { ok: true, value: record };
+function extractPartnerId(req, body) {
+  let queryPartnerId = "";
+  if (req?.query && req.query.partner_id !== undefined && req.query.partner_id !== null) {
+    queryPartnerId = String(req.query.partner_id).trim();
+  } else if (req?.url) {
+    try {
+      const url = new URL(req.url, "http://localhost");
+      queryPartnerId = String(url.searchParams.get("partner_id") || "").trim();
+    } catch (_) {
+      queryPartnerId = "";
+    }
   }
-  const rawId = record.id !== undefined && record.id !== null ? String(record.id).trim() : "";
-  if (!isAllowedRowUserId(rawId, authUid)) {
+
+  const bodyPartnerId =
+    body && typeof body === "object" && !Array.isArray(body) && body.partner_id !== undefined && body.partner_id !== null
+      ? String(body.partner_id).trim()
+      : "";
+
+  if (queryPartnerId && bodyPartnerId && queryPartnerId !== bodyPartnerId) {
     return {
       ok: false,
       status: 403,
@@ -49,13 +57,166 @@ function scopeProfileRecord(record, authUid) {
       error: "No podés modificar datos de otro usuario.",
     };
   }
+
+  return { ok: true, partnerId: queryPartnerId || bodyPartnerId };
+}
+
+async function verifyProfileIsActive({ supabaseFetchImpl, userId, isSelf = false }) {
+  let rows;
+  try {
+    rows = await supabaseFetchImpl(
+      `profiles?id=eq.${encodeURIComponent(userId)}&select=id,status&limit=1`,
+    );
+  } catch (_) {
+    return {
+      ok: false,
+      status: 503,
+      errorCode: "DUO_LINK_VERIFICATION_FAILED",
+      error: "No se pudo verificar el vínculo Dúo.",
+    };
+  }
+
+  const list = Array.isArray(rows) ? rows : rows ? [rows] : [];
+  const profile = list.find((row) => row && typeof row === "object");
+  if (!profile) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "FORBIDDEN_USER_SCOPE",
+      error: "No tenés permiso para acceder a los datos de este usuario.",
+    };
+  }
+
+  const status = String(profile.status || "").trim().toLowerCase();
+  if (status === "suspended") {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "ACCOUNT_SUSPENDED",
+      error: isSelf ? "Tu cuenta fue suspendida." : "La cuenta de tu compañero está suspendida.",
+    };
+  }
+  if (status !== "active") {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "FORBIDDEN_USER_SCOPE",
+      error: "No tenés permiso para acceder a los datos de este usuario.",
+    };
+  }
+
+  return { ok: true };
+}
+
+async function verifyActiveDuoPartner({ supabaseFetchImpl, authUid, partnerId, authProfile = null }) {
+  if (!authUid || !partnerId || partnerId === authUid) {
+    return { ok: true, activePartnerId: null };
+  }
+
+  const encodedAuth = encodeURIComponent(authUid);
+  const encodedPartner = encodeURIComponent(partnerId);
+  let rows;
+  try {
+    rows = await supabaseFetchImpl(
+      `duo_links?status=eq.active&or=(and(user_a.eq.${encodedAuth},user_b.eq.${encodedPartner}),and(user_a.eq.${encodedPartner},user_b.eq.${encodedAuth}))&select=id,user_a,user_b,status&limit=1`,
+    );
+  } catch (_) {
+    return {
+      ok: false,
+      status: 503,
+      errorCode: "DUO_LINK_VERIFICATION_FAILED",
+      error: "No se pudo verificar el vínculo Dúo.",
+    };
+  }
+
+  const list = Array.isArray(rows) ? rows : rows ? [rows] : [];
+  const linked = list.some((row) => {
+    if (!row || typeof row !== "object") return false;
+    if (row.status && String(row.status).trim().toLowerCase() !== "active") return false;
+    const a = String(row.user_a || "").trim();
+    const b = String(row.user_b || "").trim();
+    return (a === authUid && b === partnerId) || (a === partnerId && b === authUid);
+  });
+
+  if (!linked) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "FORBIDDEN_USER_SCOPE",
+      error: "No tenés permiso para acceder a los datos de este usuario.",
+    };
+  }
+
+  if (authProfile && authProfile.status !== undefined && authProfile.status !== null) {
+    const selfStatus = String(authProfile.status).trim().toLowerCase();
+    if (selfStatus === "suspended") {
+      return {
+        ok: false,
+        status: 403,
+        errorCode: "ACCOUNT_SUSPENDED",
+        error: "Tu cuenta fue suspendida.",
+      };
+    }
+    if (selfStatus !== "active") {
+      return {
+        ok: false,
+        status: 403,
+        errorCode: "FORBIDDEN_USER_SCOPE",
+        error: "No tenés permiso para acceder a los datos de este usuario.",
+      };
+    }
+  } else {
+    const selfCheck = await verifyProfileIsActive({ supabaseFetchImpl, userId: authUid, isSelf: true });
+    if (!selfCheck.ok) return selfCheck;
+  }
+
+  const partnerCheck = await verifyProfileIsActive({ supabaseFetchImpl, userId: partnerId, isSelf: false });
+  if (!partnerCheck.ok) return partnerCheck;
+
+  return { ok: true, activePartnerId: partnerId };
+}
+
+function isAllowedRowUserId(candidate, allowedSet) {
+  if (!candidate) return true;
+  return allowedSet.has(candidate);
+}
+
+function scopeProfileRecord(record, authUid, { hasActiveDuoLink = false } = {}) {
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    return { ok: true, value: record };
+  }
+  const rawId = record.id !== undefined && record.id !== null ? String(record.id).trim() : "";
+  if (rawId && rawId !== authUid) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "FORBIDDEN_USER_SCOPE",
+      error: "No podés modificar datos de otro usuario.",
+    };
+  }
+  if (
+    hasActiveDuoLink &&
+    record.training_mode !== undefined &&
+    record.training_mode !== null &&
+    String(record.training_mode).trim().toLowerCase() === "solo"
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      errorCode: "DUO_ACTIVE_UNLINK_FIRST",
+      error: "Primero tenés que desvincular tu Dúo activo para volver a modo Solo.",
+    };
+  }
   const { role: _role, status: _status, ...safeFields } = record;
   return { ok: true, value: { ...safeFields, id: authUid } };
 }
 
-function scopeUserRows(rowsOrSingle, authUid, { stampIfMissing = true } = {}) {
+function scopeUserRows(rowsOrSingle, authUid, { allowedUserIds, stampIfMissing = true } = {}) {
   if (!rowsOrSingle) return { ok: true, value: rowsOrSingle };
 
+  const allowedSet = new Set(
+    Array.isArray(allowedUserIds) && allowedUserIds.length > 0 ? allowedUserIds : [authUid],
+  );
   const isArray = Array.isArray(rowsOrSingle);
   const items = isArray ? rowsOrSingle : [rowsOrSingle];
   const scoped = [];
@@ -67,7 +228,11 @@ function scopeUserRows(rowsOrSingle, authUid, { stampIfMissing = true } = {}) {
     }
     const rawUid = row.user_id !== undefined && row.user_id !== null ? String(row.user_id).trim() : "";
     const rawAuthUid = row.auth_user_id !== undefined && row.auth_user_id !== null ? String(row.auth_user_id).trim() : "";
-    if (!isAllowedRowUserId(rawUid, authUid) || !isAllowedRowUserId(rawAuthUid, authUid)) {
+    if (
+      !isAllowedRowUserId(rawUid, allowedSet) ||
+      !isAllowedRowUserId(rawAuthUid, allowedSet) ||
+      (rawUid && rawAuthUid && rawUid !== rawAuthUid)
+    ) {
       return {
         ok: false,
         status: 403,
@@ -75,8 +240,9 @@ function scopeUserRows(rowsOrSingle, authUid, { stampIfMissing = true } = {}) {
         error: "No podés modificar datos de otro usuario.",
       };
     }
+    const targetUid = rawUid || rawAuthUid || authUid;
     if (stampIfMissing || row.user_id !== undefined || row.auth_user_id !== undefined) {
-      scoped.push({ ...row, user_id: authUid, auth_user_id: authUid });
+      scoped.push({ ...row, user_id: targetUid, auth_user_id: targetUid });
     } else {
       scoped.push(row);
     }
@@ -85,32 +251,49 @@ function scopeUserRows(rowsOrSingle, authUid, { stampIfMissing = true } = {}) {
   return { ok: true, value: isArray ? scoped : scoped[0] };
 }
 
-function validateAndScopePayload(payload, authUid) {
+function validateAndScopePayload(payload, authUid, { hasActiveDuoLink = false } = {}) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return { ok: true, payload };
   }
 
   const next = { ...payload };
+  delete next.partner_id;
 
   if (payload.profile !== undefined) {
     if (Array.isArray(payload.profile)) {
       const scopedProfiles = [];
       for (const item of payload.profile) {
-        const res = scopeProfileRecord(item, authUid);
+        const res = scopeProfileRecord(item, authUid, { hasActiveDuoLink });
         if (!res.ok) return res;
         scopedProfiles.push(res.value);
       }
       next.profile = scopedProfiles;
     } else {
-      const res = scopeProfileRecord(payload.profile, authUid);
+      const res = scopeProfileRecord(payload.profile, authUid, { hasActiveDuoLink });
       if (!res.ok) return res;
       next.profile = res.value;
     }
   }
 
-  for (const key of ["routines", "training_history", "gamification", "water_state", "nutrition_goals", "nutrition_meals"]) {
+  // Partner access is strictly READ-ONLY (GET only). POST/PUT writes are ALWAYS authUid-only.
+  const workoutAllowedIds = [authUid];
+  for (const key of ["routines", "training_history", "gamification", "water_state"]) {
     if (payload[key] !== undefined) {
-      const res = scopeUserRows(payload[key], authUid, { stampIfMissing: true });
+      const res = scopeUserRows(payload[key], authUid, {
+        allowedUserIds: workoutAllowedIds,
+        stampIfMissing: true,
+      });
+      if (!res.ok) return res;
+      next[key] = res.value;
+    }
+  }
+
+  for (const key of ["nutrition_goals", "nutrition_meals"]) {
+    if (payload[key] !== undefined) {
+      const res = scopeUserRows(payload[key], authUid, {
+        allowedUserIds: [authUid],
+        stampIfMissing: true,
+      });
       if (!res.ok) return res;
       next[key] = res.value;
     }
@@ -129,17 +312,29 @@ function encodePostgrestInList(ids) {
     .join(",");
 }
 
-async function verifyPkTableOwnership({ supabaseFetchImpl, tableName, rows, authUid, optional = false }) {
+async function verifyPkTableOwnership({
+  supabaseFetchImpl,
+  tableName,
+  rows,
+  authUid,
+  allowedUserIds,
+  optional = false,
+}) {
   if (!Array.isArray(rows) || rows.length === 0) {
     return { ok: true };
   }
-  const ids = Array.from(
-    new Set(
-      rows
-        .map((row) => (row && row.id !== undefined && row.id !== null ? String(row.id).trim() : ""))
-        .filter(Boolean),
-    ),
+  const allowedSet = new Set(
+    Array.isArray(allowedUserIds) && allowedUserIds.length > 0 ? allowedUserIds : [authUid],
   );
+  const targetOwnerById = new Map();
+  for (const row of rows) {
+    if (!row || row.id === undefined || row.id === null) continue;
+    const id = String(row.id).trim();
+    if (!id) continue;
+    const rowUid = row.user_id !== undefined && row.user_id !== null ? String(row.user_id).trim() : authUid;
+    targetOwnerById.set(id, rowUid || authUid);
+  }
+  const ids = Array.from(targetOwnerById.keys());
   if (ids.length === 0) {
     return { ok: true };
   }
@@ -158,7 +353,9 @@ async function verifyPkTableOwnership({ supabaseFetchImpl, tableName, rows, auth
   for (const row of list) {
     if (!row || typeof row !== "object") continue;
     const ownerUid = row.user_id !== undefined && row.user_id !== null ? String(row.user_id).trim() : "";
-    if (ownerUid && ownerUid !== authUid) {
+    const rowId = row.id !== undefined && row.id !== null ? String(row.id).trim() : "";
+    const targetUid = targetOwnerById.get(rowId) || authUid;
+    if (ownerUid && (!allowedSet.has(ownerUid) || ownerUid !== targetUid)) {
       return {
         ok: false,
         status: 403,
@@ -171,11 +368,13 @@ async function verifyPkTableOwnership({ supabaseFetchImpl, tableName, rows, auth
 }
 
 async function verifyPayloadExistingOwnership({ supabaseFetchImpl, payload, authUid }) {
+  const workoutAllowedIds = [authUid];
   const routineCheck = await verifyPkTableOwnership({
     supabaseFetchImpl,
     tableName: "routines",
     rows: payload.routines,
     authUid,
+    allowedUserIds: workoutAllowedIds,
     optional: false,
   });
   if (!routineCheck.ok) return routineCheck;
@@ -185,6 +384,7 @@ async function verifyPayloadExistingOwnership({ supabaseFetchImpl, payload, auth
     tableName: "nutrition_meals",
     rows: payload.nutrition_meals,
     authUid,
+    allowedUserIds: [authUid],
     optional: true,
   });
   if (!mealCheck.ok) return mealCheck;
@@ -258,6 +458,94 @@ function buildNutritionUpserts(fetchFn, payload) {
   return results;
 }
 
+async function hasActiveDuoLinkForUser({ supabaseFetchImpl, authUid }) {
+  const encodedAuth = encodeURIComponent(authUid);
+  let rows;
+  try {
+    rows = await supabaseFetchImpl(
+      `duo_links?status=eq.active&or=(user_a.eq.${encodedAuth},user_b.eq.${encodedAuth})&select=id,user_a,user_b,status&limit=1`,
+    );
+  } catch (_) {
+    return {
+      ok: false,
+      status: 503,
+      errorCode: "DUO_LINK_VERIFICATION_FAILED",
+      error: "No se pudo verificar el vínculo Dúo.",
+    };
+  }
+  const list = Array.isArray(rows) ? rows : rows ? [rows] : [];
+  const hasLink = list.some((row) => {
+    if (!row || typeof row !== "object") return false;
+    if (row.status && String(row.status).trim().toLowerCase() !== "active") return false;
+    const a = String(row.user_a || "").trim();
+    const b = String(row.user_b || "").trim();
+    return Boolean(a && b && a !== b && (a === authUid || b === authUid));
+  });
+  return { ok: true, hasLink };
+}
+
+function payloadRequestsSoloMode(payload) {
+  if (!payload || typeof payload !== "object" || payload.profile === undefined) return false;
+  const profiles = Array.isArray(payload.profile) ? payload.profile : [payload.profile];
+  return profiles.some(
+    (p) =>
+      p &&
+      typeof p === "object" &&
+      p.training_mode !== undefined &&
+      p.training_mode !== null &&
+      String(p.training_mode).trim().toLowerCase() === "solo",
+  );
+}
+
+async function resolveAuthorizedPartnerScope({ req, body, authUid, authProfile = null, supabaseFetchImpl }) {
+  if (!authUid) {
+    return { ok: true, activePartnerId: null };
+  }
+  const partnerExtract = extractPartnerId(req, body);
+  if (!partnerExtract.ok) {
+    return partnerExtract;
+  }
+  return verifyActiveDuoPartner({
+    supabaseFetchImpl,
+    authUid,
+    partnerId: partnerExtract.partnerId,
+    authProfile,
+  });
+}
+
+async function enforceAuthenticatedStateScope({ req, body, payload, authUid, authProfile = null, supabaseFetchImpl }) {
+  if (!authUid) {
+    return { ok: true, payload };
+  }
+  const partnerScope = await resolveAuthorizedPartnerScope({
+    req,
+    body,
+    authUid,
+    authProfile,
+    supabaseFetchImpl,
+  });
+  if (!partnerScope.ok) return partnerScope;
+
+  let hasActiveDuoLink = Boolean(partnerScope.activePartnerId);
+  if (!hasActiveDuoLink && payloadRequestsSoloMode(payload)) {
+    const linkCheck = await hasActiveDuoLinkForUser({ supabaseFetchImpl, authUid });
+    if (!linkCheck.ok) return linkCheck;
+    hasActiveDuoLink = linkCheck.hasLink;
+  }
+
+  const scoped = validateAndScopePayload(payload, authUid, { hasActiveDuoLink });
+  if (!scoped.ok) return scoped;
+
+  const ownership = await verifyPayloadExistingOwnership({
+    supabaseFetchImpl,
+    payload: scoped.payload,
+    authUid,
+  });
+  if (!ownership.ok) return ownership;
+
+  return { ok: true, payload: scoped.payload };
+}
+
 function createStateHandler({
   supabaseFetchImpl = supabaseFetch,
   hasSupabaseConfigImpl = hasSupabaseConfig,
@@ -296,7 +584,29 @@ function createStateHandler({
 
     if (method === "GET") {
       try {
-        const uidFilter = authUid ? `user_id=eq.${encodeURIComponent(authUid)}&` : "";
+        const partnerScope = await resolveAuthorizedPartnerScope({
+          req,
+          body: null,
+          authUid,
+          authProfile: auth.profile || null,
+          supabaseFetchImpl,
+        });
+        if (!partnerScope.ok) {
+          return sendJson(
+            res,
+            partnerScope.status,
+            { errorCode: partnerScope.errorCode, error: partnerScope.error },
+            req,
+            CORS_METHODS,
+          );
+        }
+
+        const privateUidFilter = authUid ? `user_id=eq.${encodeURIComponent(authUid)}&` : "";
+        const workoutUidFilter = authUid
+          ? partnerScope.activePartnerId
+            ? `user_id=in.(${encodePostgrestInList([authUid, partnerScope.activePartnerId])})&`
+            : privateUidFilter
+          : "";
         const profileFilter = authUid ? `id=eq.${encodeURIComponent(authUid)}&` : "";
 
         const [
@@ -309,14 +619,14 @@ function createStateHandler({
           nutritionMeals,
         ] = await Promise.all([
           supabaseFetchImpl(`profiles?${profileFilter}select=*`),
-          supabaseFetchImpl(`routines?${uidFilter}select=*&order=is_base.desc,created_at.asc`),
-          supabaseFetchImpl(`training_history?${uidFilter}select=*&date_key=neq.weightsState&order=date_key.desc&limit=120`),
-          supabaseFetchImpl(`gamification?${uidFilter}select=*`),
-          supabaseFetchImpl(`water_state?${uidFilter}select=*`),
-          fetchOptionalTable(supabaseFetchImpl, `nutrition_goals?${uidFilter}select=*`),
+          supabaseFetchImpl(`routines?${workoutUidFilter}select=*&order=is_base.desc,created_at.asc`),
+          supabaseFetchImpl(`training_history?${workoutUidFilter}select=*&date_key=neq.weightsState&order=date_key.desc&limit=120`),
+          supabaseFetchImpl(`gamification?${workoutUidFilter}select=*`),
+          supabaseFetchImpl(`water_state?${workoutUidFilter}select=*`),
+          fetchOptionalTable(supabaseFetchImpl, `nutrition_goals?${privateUidFilter}select=*`),
           fetchOptionalTable(
             supabaseFetchImpl,
-            `nutrition_meals?${uidFilter}select=*&order=updated_at.desc&limit=200`,
+            `nutrition_meals?${privateUidFilter}select=*&order=updated_at.desc&limit=200`,
           ),
         ]);
 
@@ -346,34 +656,24 @@ function createStateHandler({
           return sendJson(res, 400, { error: "Invalid action" }, req, CORS_METHODS);
         }
 
-        if (authUid) {
-          const scoped = validateAndScopePayload(payload, authUid);
-          if (!scoped.ok) {
-            return sendJson(
-              res,
-              scoped.status,
-              { errorCode: scoped.errorCode, error: scoped.error },
-              req,
-              CORS_METHODS,
-            );
-          }
-          payload = scoped.payload;
-
-          const ownership = await verifyPayloadExistingOwnership({
-            supabaseFetchImpl,
-            payload,
-            authUid,
-          });
-          if (!ownership.ok) {
-            return sendJson(
-              res,
-              ownership.status,
-              { errorCode: ownership.errorCode, error: ownership.error },
-              req,
-              CORS_METHODS,
-            );
-          }
+        const scopeCheck = await enforceAuthenticatedStateScope({
+          req,
+          body,
+          payload,
+          authUid,
+          authProfile: auth.profile || null,
+          supabaseFetchImpl,
+        });
+        if (!scopeCheck.ok) {
+          return sendJson(
+            res,
+            scopeCheck.status,
+            { errorCode: scopeCheck.errorCode, error: scopeCheck.error },
+            req,
+            CORS_METHODS,
+          );
         }
+        payload = scopeCheck.payload;
 
         const coreResults = buildCoreUpserts(supabaseFetchImpl, payload);
         const nutritionResults = buildNutritionUpserts(supabaseFetchImpl, payload);
@@ -422,34 +722,24 @@ function createStateHandler({
         const body = await bodyPromise;
         let payload = body.payload || body;
 
-        if (authUid) {
-          const scoped = validateAndScopePayload(payload, authUid);
-          if (!scoped.ok) {
-            return sendJson(
-              res,
-              scoped.status,
-              { errorCode: scoped.errorCode, error: scoped.error },
-              req,
-              CORS_METHODS,
-            );
-          }
-          payload = scoped.payload;
-
-          const ownership = await verifyPayloadExistingOwnership({
-            supabaseFetchImpl,
-            payload,
-            authUid,
-          });
-          if (!ownership.ok) {
-            return sendJson(
-              res,
-              ownership.status,
-              { errorCode: ownership.errorCode, error: ownership.error },
-              req,
-              CORS_METHODS,
-            );
-          }
+        const scopeCheck = await enforceAuthenticatedStateScope({
+          req,
+          body,
+          payload,
+          authUid,
+          authProfile: auth.profile || null,
+          supabaseFetchImpl,
+        });
+        if (!scopeCheck.ok) {
+          return sendJson(
+            res,
+            scopeCheck.status,
+            { errorCode: scopeCheck.errorCode, error: scopeCheck.error },
+            req,
+            CORS_METHODS,
+          );
         }
+        payload = scopeCheck.payload;
 
         console.log("[PUT] payload keys:", Object.keys(payload));
         console.log("[PUT] routines count:", payload.routines?.length);

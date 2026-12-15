@@ -32,14 +32,15 @@ function extractElementById(html, id) {
 }
 
 test("project entry files exist", () => {
-  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
+  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "duo-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `Expected ${file} to exist`);
   }
 });
 
-test("auth-core.js, nutrition-core.js, and barcode-scanner.js are copied by build.js, cached in sw.js, and loaded before script.js in index.html", () => {
+test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are copied by build.js, cached in sw.js, and loaded before script.js in index.html", () => {
   const buildJs = readFile("build.js");
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]auth-core\.js['"]/);
+  assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]duo-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]nutrition-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]barcode-scanner\.js['"]/);
   assert.match(buildJs, /__SUPABASE_ANON_KEY__/);
@@ -47,22 +48,25 @@ test("auth-core.js, nutrition-core.js, and barcode-scanner.js are copied by buil
   assert.match(buildJs, /__AUTH_REQUIRED__/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v32["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v33["']/);
   assert.match(swJs, /['"]\.\/auth-core\.js['"]/);
+  assert.match(swJs, /['"]\.\/duo-core\.js['"]/);
   assert.match(swJs, /['"]\.\/nutrition-core\.js['"]/);
   assert.match(swJs, /['"]\.\/barcode-scanner\.js['"]/);
 
   const indexHtml = readFile("index.html");
-  assert.match(indexHtml, /href=["']styles\.css\?v=14["']/i);
+  assert.match(indexHtml, /href=["']styles\.css\?v=15["']/i);
   const authIdx = indexHtml.search(/<script\s+[^>]*src=["']auth-core\.js["'][^>]*>/i);
+  const duoIdx = indexHtml.search(/<script\s+[^>]*src=["']duo-core\.js["'][^>]*>/i);
   const coreIdx = indexHtml.search(/<script\s+[^>]*src=["']nutrition-core\.js["'][^>]*>/i);
   const barcodeIdx = indexHtml.search(/<script\s+[^>]*src=["']barcode-scanner\.js["'][^>]*>/i);
   const scriptIdx = indexHtml.search(/<script\s+[^>]*src=["']script\.js["'][^>]*>/i);
   assert.ok(authIdx !== -1, "Expected index.html to load auth-core.js");
+  assert.ok(duoIdx !== -1, "Expected index.html to load duo-core.js");
   assert.ok(coreIdx !== -1, "Expected index.html to load nutrition-core.js");
   assert.ok(barcodeIdx !== -1, "Expected index.html to load barcode-scanner.js");
   assert.ok(scriptIdx !== -1, "Expected index.html to load script.js");
-  assert.ok(authIdx < scriptIdx && coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected auth-core.js, nutrition-core.js, and barcode-scanner.js before script.js");
+  assert.ok(authIdx < scriptIdx && duoIdx < scriptIdx && coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js before script.js");
 });
 
 test("index.html renders flat precision nutrition view and food scanner modal without emojis or gradients", () => {
@@ -291,4 +295,84 @@ test("migration locks public.profiles privileged columns and ensures ON DELETE C
   assert.match(migrationSql, /REVOKE UPDATE \(role,\s*status\) ON public\.profiles FROM authenticated,\s*anon/);
   assert.match(migrationSql, /routine_days[\s\S]*ON DELETE CASCADE/);
   assert.match(migrationSql, /routine_exercises[\s\S]*ON DELETE CASCADE/);
+});
+
+test("index.html renders #onboarding-modal and #account-duo-section inside #account-settings-modal without emojis or gradients", () => {
+  const indexHtml = readFile("index.html");
+
+  const onboardingModal = extractElementById(indexHtml, "onboarding-modal");
+  assert.ok(onboardingModal.length > 0, "Expected #onboarding-modal in index.html");
+  assert.match(onboardingModal, /Cómo entrenás/);
+  assert.match(onboardingModal, /completeOnboardingSolo\(\)/);
+  assert.match(onboardingModal, /selectOnboardingDuo\(\)/);
+  assert.match(onboardingModal, /id=["']onboarding-duo-panel["']/);
+  assert.match(onboardingModal, /generateDuoInvite\(/);
+  assert.match(onboardingModal, /id=["']duo-invite-code-display["']/);
+  assert.match(onboardingModal, /copyDuoInviteCode\(/);
+  assert.match(onboardingModal, /id=["']duo-join-code-input["']/);
+  assert.match(onboardingModal, /submitOnboardingDuoJoin\(\)/);
+  assert.match(onboardingModal, /skipDuoOnboarding\(\)/);
+
+  const accountModal = extractElementById(indexHtml, "account-settings-modal");
+  assert.ok(accountModal.length > 0, "Expected #account-settings-modal in index.html");
+  const accountDuoSection = extractElementById(accountModal, "account-duo-section");
+  assert.ok(accountDuoSection.length > 0, "Expected #account-duo-section inside #account-settings-modal");
+  assert.match(accountDuoSection, /switchAccountTrainingMode\(['"]solo['"]\)/);
+  assert.match(accountDuoSection, /switchAccountTrainingMode\(['"]duo['"]\)/);
+  assert.match(accountDuoSection, /generateDuoInvite\(/);
+  assert.match(accountDuoSection, /submitAccountDuoJoin\(\)/);
+  assert.match(accountDuoSection, /id=["']account-duo-linked-box["']/);
+  assert.match(accountDuoSection, /Desvincular dúo/);
+  assert.match(accountDuoSection, /id=["']account-duo-unlink-confirm["']/);
+  assert.match(accountDuoSection, /confirmUnlinkDuo\(\)/);
+
+  const duoCleanSurfaces = `${onboardingModal}\n${accountModal}`;
+  assert.equal(/\p{Extended_Pictographic}/u.test(duoCleanSurfaces), false, "Onboarding and account modals must contain zero emojis");
+  assert.equal(/bg-gradient/i.test(duoCleanSurfaces), false, "Onboarding and account modals must contain zero bg-gradient classes");
+});
+
+test("script.js wires DuoCore, /api/duo/* endpoints, partner_id scoping, and dynamic Solo/Duo UI helpers", () => {
+  const scriptJs = readFile("script.js");
+  assert.match(scriptJs, /DuoCore/);
+  assert.match(scriptJs, /\/api\/duo\/status/);
+  assert.match(scriptJs, /\/api\/duo\/onboarding/);
+  assert.match(scriptJs, /\/api\/duo\/invite/);
+  assert.match(scriptJs, /\/api\/duo\/join/);
+  assert.match(scriptJs, /\/api\/duo\/unlink/);
+  assert.match(scriptJs, /partner_id/);
+  assert.match(scriptJs, /applyDuoModeVisibility/);
+  assert.match(scriptJs, /resolveActiveDuoSlots/);
+  assert.match(scriptJs, /shouldPresentOnboarding/);
+});
+
+test("20261215_modo_solo_y_duo.sql checks status = 'active' in is_active_duo_partner and join_duo_with_code", () => {
+  const duoSql = readFile("supabase/migrations/20261215_modo_solo_y_duo.sql");
+  const isActiveMatch = duoSql.match(/CREATE OR REPLACE FUNCTION public\.is_active_duo_partner[\s\S]*?\$\$;/);
+  assert.ok(isActiveMatch, "Expected is_active_duo_partner function in migration");
+  assert.match(isActiveMatch[0], /public\.profiles[\s\S]*status\s*=\s*'active'/);
+
+  const joinMatch = duoSql.match(/CREATE OR REPLACE FUNCTION public\.join_duo_with_code[\s\S]*?\$\$;/);
+  assert.ok(joinMatch, "Expected join_duo_with_code function in migration");
+  assert.match(joinMatch[0], /ACCOUNT_SUSPENDED/);
+  assert.match(joinMatch[0], /p_joining_user_id[\s\S]*status\s*=\s*'active'|status\s*=\s*'active'[\s\S]*p_joining_user_id/);
+  assert.match(joinMatch[0], /creator_user_id[\s\S]*status\s*=\s*'active'|status\s*=\s*'active'[\s\S]*creator_user_id/);
+});
+
+test("styles.css enforces solid #dc2626 bg and #ffffff text on .bg-red-600 in dark and light mode while keeping .bg-red-500/10 soft", () => {
+  const stylesCss = readFile("styles.css");
+  assert.equal(/\.bg-red-500,\s*\.bg-red-600\b/.test(stylesCss), false, ".bg-red-600 must NOT share the translucent .bg-red-500/10 rule");
+  assert.match(stylesCss, /\.bg-red-600[\s\S]*?#dc2626\s*!important[\s\S]*?#ffffff\s*!important/);
+});
+
+test("script.js removes duplicate polling setInterval from init() and hydrates duoState before initial cloud sync", () => {
+  const scriptJs = readFile("script.js");
+  const initMatch = scriptJs.match(/function init\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(initMatch, "Expected init() in script.js");
+  assert.equal(/setInterval\s*\(/.test(initMatch[0]), false, "init() must not start a duplicate polling setInterval");
+
+  const hydrateCallIdx = scriptJs.search(/hydrateDuoStateFromStorage\(\)/);
+  const initialSyncIdx = scriptJs.search(/syncFromCloud\(\)\.then\(/);
+  assert.ok(hydrateCallIdx !== -1, "Expected hydrateDuoStateFromStorage() call at boot");
+  assert.ok(initialSyncIdx !== -1, "Expected initial syncFromCloud().then(...) at boot");
+  assert.ok(hydrateCallIdx < initialSyncIdx, "hydrateDuoStateFromStorage() must run before initial syncFromCloud()");
 });

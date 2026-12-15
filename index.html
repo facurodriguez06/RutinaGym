@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=14">
+    <link rel="stylesheet" href="styles.css?v=15">
 
     <style>
         /* Hide Number Input Spinners */
@@ -70,7 +70,7 @@
                 </div>
                 <div>
                     <h2 class="text-lg font-black text-white leading-none tracking-wider font-mono">VIGOR</h2>
-                    <span class="text-[10px] text-slate-400 uppercase tracking-widest">Alma y Facu</span>
+                    <span id="sidebar-pair-subtitle" class="text-[10px] text-slate-400 uppercase tracking-widest">Alma y Facu</span>
                 </div>
             </div>
 
@@ -260,15 +260,15 @@
                         <div class="flex items-center gap-3 flex-wrap">
                             <span class="text-[9px] text-[var(--text-dim)] font-black uppercase tracking-wider font-mono">Volumen:</span>
                             <div class="flex gap-2">
-                                <div class="user-volume-badge facu h-9" title="Tonelaje total levantado por Facu hoy">
+                                <div id="session-vol-primary-card" class="user-volume-badge facu h-9" title="Tonelaje total levantado hoy">
                                     <i data-lucide="user" class="w-3.5 h-3.5"></i>
-                                    <span>Facu: </span>
+                                    <span id="session-vol-primary-label">Facu: </span>
                                     <span id="session-vol-facu" class="font-mono font-black text-white ml-0.5">0</span>
                                     <span class="text-[9px] font-bold text-[var(--text-dim)] uppercase">kg</span>
                                 </div>
-                                <div class="user-volume-badge alma h-9" title="Tonelaje total levantado por Alma hoy">
+                                <div id="session-vol-secondary-card" class="user-volume-badge alma h-9" title="Tonelaje total levantado hoy">
                                     <i data-lucide="user" class="w-3.5 h-3.5"></i>
-                                    <span>Alma: </span>
+                                    <span id="session-vol-secondary-label">Alma: </span>
                                     <span id="session-vol-alma" class="font-mono font-black text-white ml-0.5">0</span>
                                     <span class="text-[9px] font-bold text-[var(--text-dim)] uppercase">kg</span>
                                 </div>
@@ -397,7 +397,7 @@
             <!-- Canvas for Confetti -->
             <canvas id="confetti-canvas" class="fixed top-0 left-0 w-full h-full pointer-events-none z-50"></canvas>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 relative overflow-hidden">
+            <div id="water-panels-grid" class="grid grid-cols-1 md:grid-cols-2 gap-6 relative overflow-hidden">
 
                 <!-- Background Decor -->
                 <div
@@ -407,15 +407,15 @@
                     class="absolute -bottom-20 -left-20 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none">
                 </div>
 
-                <!-- FACU PANEL -->
-                <div class="glass-panel rounded-[2rem] p-6 relative overflow-hidden flex flex-col items-center">
+                <!-- PRIMARY PANEL -->
+                <div id="water-panel-primary" class="glass-panel rounded-[2rem] p-6 relative overflow-hidden flex flex-col items-center">
                     <div class="w-full flex justify-between items-center mb-4 z-10">
                         <div class="flex items-center gap-2">
                             <div
                                 class="w-8 h-8 rounded-full bg-blue-500/20 flex items-center justify-center border border-blue-500/30">
                                 <span class="text-sm"><i data-lucide="user" class="w-4 h-4"></i></span>
                             </div>
-                            <h2 class="text-xl font-black text-slate-800 dark:text-white">Facu</h2>
+                            <h2 id="water-panel-primary-name" class="text-xl font-black text-slate-800 dark:text-white">Facu</h2>
                         </div>
                         <button onclick="resetDay('facu')"
                             class="text-slate-400 hover:text-red-500 transition-colors p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full">
@@ -487,15 +487,15 @@
                     </div>
                 </div>
 
-                <!-- ALMA PANEL -->
-                <div class="glass-panel rounded-[2rem] p-6 relative overflow-hidden flex flex-col items-center">
+                <!-- SECONDARY PANEL -->
+                <div id="water-panel-secondary" class="glass-panel rounded-[2rem] p-6 relative overflow-hidden flex flex-col items-center">
                     <div class="w-full flex justify-between items-center mb-4 z-10">
                         <div class="flex items-center gap-2">
                             <div
                                 class="w-8 h-8 rounded-full bg-pink-500/20 flex items-center justify-center border border-pink-500/30">
                                 <span class="text-sm"><i data-lucide="user" class="w-4 h-4"></i></span>
                             </div>
-                            <h2 class="text-xl font-black text-slate-800 dark:text-white">Alma</h2>
+                            <h2 id="water-panel-secondary-name" class="text-xl font-black text-slate-800 dark:text-white">Alma</h2>
                         </div>
                         <button onclick="resetDay('alma')"
                             class="text-slate-400 hover:text-red-500 transition-colors p-2 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full">
@@ -587,24 +587,24 @@
         <div id="history-view" class="hidden animate-slide-up shrink-0">
 
             <!-- Stats Cards -->
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                <div class="bg-slate-900 rounded-xl p-4 border border-slate-800">
+            <div id="history-stats-grid" class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                <div id="history-stat-secondary" class="bg-slate-900 rounded-xl p-4 border border-slate-800">
                     <div class="flex items-center gap-2 text-pink-400 mb-1">
                         <span class="text-lg"><i data-lucide="user" class="w-4 h-4"></i></span>
-                        <span class="text-xs uppercase font-bold tracking-wider">Alma</span>
+                        <span id="history-stat-secondary-label" class="text-xs uppercase font-bold tracking-wider">Alma</span>
                     </div>
                     <p id="stat-alma" class="text-2xl font-bold text-white">0 <span
                             class="text-sm text-slate-500">días</span></p>
                 </div>
-                <div class="bg-slate-900 rounded-xl p-4 border border-slate-800">
+                <div id="history-stat-primary" class="bg-slate-900 rounded-xl p-4 border border-slate-800">
                     <div class="flex items-center gap-2 text-blue-400 mb-1">
                         <span class="text-lg"><i data-lucide="user" class="w-4 h-4"></i></span>
-                        <span class="text-xs uppercase font-bold tracking-wider">Facu</span>
+                        <span id="history-stat-primary-label" class="text-xs uppercase font-bold tracking-wider">Facu</span>
                     </div>
                     <p id="stat-facu" class="text-2xl font-bold text-white">0 <span
                             class="text-sm text-slate-500">días</span></p>
                 </div>
-                <div class="bg-slate-900 rounded-xl p-4 border border-slate-800">
+                <div id="history-stat-both" class="bg-slate-900 rounded-xl p-4 border border-slate-800">
                     <div class="flex items-center gap-2 text-emerald-400 mb-1">
                         <span class="text-lg"><i data-lucide="users" class="w-4 h-4"></i></span>
                         <span class="text-xs uppercase font-bold tracking-wider">Juntos</span>
@@ -646,10 +646,10 @@
                         </div>
 
                         <div class="space-y-4">
-                            <!-- Alma Week -->
-                            <div>
+                            <!-- Secondary Week -->
+                            <div id="history-week-secondary">
                                 <div class="flex justify-between text-sm mb-1">
-                                    <span class="text-pink-300 font-medium">Alma</span>
+                                    <span id="history-week-secondary-label" class="text-pink-300 font-medium">Alma</span>
                                     <span class="text-slate-400"><span id="week-alma-current"
                                             class="text-white font-bold">0</span>/3</span>
                                 </div>
@@ -660,10 +660,10 @@
                                 </div>
                             </div>
 
-                            <!-- Facu Week -->
-                            <div>
+                            <!-- Primary Week -->
+                            <div id="history-week-primary">
                                 <div class="flex justify-between text-sm mb-1">
-                                    <span class="text-blue-300 font-medium">Facu</span>
+                                    <span id="history-week-primary-label" class="text-blue-300 font-medium">Facu</span>
                                     <span class="text-slate-400"><span id="week-facu-current"
                                             class="text-white font-bold">0</span>/5</span>
                                 </div>
@@ -712,13 +712,13 @@
 
                         <div
                             class="mt-4 pt-4 border-t border-slate-800/50 flex justify-between items-center px-2 relative z-10">
-                            <div class="text-center w-1/2 border-r border-slate-800">
-                                <p class="text-[10px] uppercase text-pink-400 font-bold">Alma Total</p>
+                            <div id="history-total-secondary" class="text-center w-1/2 border-r border-slate-800">
+                                <p id="history-total-secondary-label" class="text-[10px] uppercase text-pink-400 font-bold">Alma Total</p>
                                 <p id="total-alma-volume" class="text-xl font-bold text-white tabular-nums">0 t
                                 </p>
                             </div>
-                            <div class="text-center w-1/2">
-                                <p class="text-[10px] uppercase text-blue-400 font-bold">Facu Total</p>
+                            <div id="history-total-primary" class="text-center w-1/2">
+                                <p id="history-total-primary-label" class="text-[10px] uppercase text-blue-400 font-bold">Facu Total</p>
                                 <p id="total-facu-volume" class="text-xl font-bold text-white tabular-nums">0 t
                                 </p>
                             </div>
@@ -759,16 +759,16 @@
                 </div>
 
                 <!-- Legend -->
-                <div class="flex gap-4 justify-center mt-6 pt-4 border-t border-slate-800">
-                    <div class="flex items-center gap-2 text-sm text-slate-400">
+                <div id="history-legend-duo" class="flex gap-4 justify-center mt-6 pt-4 border-t border-slate-800">
+                    <div id="history-legend-secondary" class="flex items-center gap-2 text-sm text-slate-400">
                         <div class="w-4 h-4 rounded bg-pink-500/30 border border-pink-500"></div>
-                        <span>Alma</span>
+                        <span id="history-legend-secondary-label">Alma</span>
                     </div>
-                    <div class="flex items-center gap-2 text-sm text-slate-400">
+                    <div id="history-legend-primary" class="flex items-center gap-2 text-sm text-slate-400">
                         <div class="w-4 h-4 rounded bg-blue-500/30 border border-blue-500"></div>
-                        <span>Facu</span>
+                        <span id="history-legend-primary-label">Facu</span>
                     </div>
-                    <div class="flex items-center gap-2 text-sm text-slate-400">
+                    <div id="history-legend-both" class="flex items-center gap-2 text-sm text-slate-400">
                         <div class="w-4 h-4 rounded bg-emerald-500/30 border border-emerald-500"></div>
                         <span>Ambos</span>
                     </div>
@@ -778,16 +778,16 @@
             <!-- Quick Mark Today -->
             <div class="mt-6 bg-slate-900 rounded-xl border border-slate-800 p-4">
                 <p class="text-slate-400 text-sm mb-3 text-center">Marcar hoy como día de entrenamiento:</p>
-                <div class="grid grid-cols-2 gap-3">
-                    <button onclick="markDayCompleted('alma')"
+                <div id="history-quickmark-duo" class="grid grid-cols-2 gap-3">
+                    <button id="history-quickmark-secondary-btn" onclick="markDayCompleted('alma')"
                         class="p-3 bg-pink-500/10 border border-pink-500/30 rounded-xl flex items-center justify-center gap-2 text-pink-400 font-bold hover:bg-pink-500/20 active:scale-95 transition-all">
                         <i data-lucide="check" class="w-4 h-4"></i>
-                        Alma
+                        <span id="history-quickmark-secondary-label">Alma</span>
                     </button>
-                    <button onclick="markDayCompleted('facu')"
+                    <button id="history-quickmark-primary-btn" onclick="markDayCompleted('facu')"
                         class="p-3 bg-blue-500/10 border border-blue-500/30 rounded-xl flex items-center justify-center gap-2 text-blue-400 font-bold hover:bg-blue-500/20 active:scale-95 transition-all">
                         <i data-lucide="check" class="w-4 h-4"></i>
-                        Facu
+                        <span id="history-quickmark-primary-label">Facu</span>
                     </button>
                 </div>
             </div>
@@ -879,7 +879,7 @@
                             <div class="w-8 h-8 rounded-full bg-cyan-500/10 flex items-center justify-center flex-shrink-0 border border-cyan-500/20">
                                 <i data-lucide="dumbbell" class="w-4 h-4 text-cyan-400"></i>
                             </div>
-                            <div class="bg-slate-800 border border-slate-700 text-slate-200 rounded-2xl rounded-tl-none p-4 max-w-[85%] text-sm leading-relaxed shadow-sm">
+                            <div id="ai-chat-welcome" class="bg-slate-800 border border-slate-700 text-slate-200 rounded-2xl rounded-tl-none p-4 max-w-[85%] text-sm leading-relaxed shadow-sm">
                                 ¡Hola, Ing. Rodriguez! Soy el <strong>Coach Vigor</strong>. Como su entrenador personal certificado, estoy aquí para diseñar una rutina de entrenamiento de primer nivel adaptada a sus objetivos y estilo de vida.
                                 <br><br>
                                 Para armar el plan ideal, cuénteme:
@@ -1330,7 +1330,7 @@
                     <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-[var(--border-strong)]">
                         <div class="flex items-center gap-2 text-[var(--accent-facu)]">
                             <i data-lucide="user" class="w-4 h-4"></i>
-                            <span class="font-bold text-xs uppercase tracking-wide">FACUNDO</span>
+                            <span id="summary-facu-label" class="font-bold text-xs uppercase tracking-wide">FACUNDO</span>
                         </div>
                         <span class="text-[10px] bg-[var(--bg-panel)] border border-[var(--border-strong)] px-2 py-0.5 rounded font-bold uppercase font-mono" id="summary-facu-overload-badge">--</span>
                     </div>
@@ -1351,7 +1351,7 @@
                     <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-[var(--border-strong)]">
                         <div class="flex items-center gap-2 text-[var(--accent-alma)]">
                             <i data-lucide="user" class="w-4 h-4"></i>
-                            <span class="font-bold text-xs uppercase tracking-wide">ALMA</span>
+                            <span id="summary-alma-label" class="font-bold text-xs uppercase tracking-wide">ALMA</span>
                         </div>
                         <span class="text-[10px] bg-[var(--bg-panel)] border border-[var(--border-strong)] px-2 py-0.5 rounded font-bold uppercase font-mono" id="summary-alma-overload-badge">--</span>
                     </div>
@@ -1517,7 +1517,7 @@
                         </div>
                         <div class="flex-1">
                             <h4 class="font-bold text-slate-200">Protector de Racha</h4>
-                            <p class="text-xs text-slate-400 mt-1 leading-relaxed">Si no completas tu meta semanal
+                            <p id="shop-protector-desc" class="text-xs text-slate-400 mt-1 leading-relaxed">Si no completas tu meta semanal
                                 (Facu: 5, Alma: 3), este escudo se usará automáticamente para salvar tu racha.</p>
 
                             <div class="mt-4 flex items-center justify-between">
@@ -1588,9 +1588,9 @@
             </div>
 
             <div class="space-y-6">
-                <!-- Facu -->
-                <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700">
-                    <label class="flex items-center gap-2 text-blue-300 font-bold mb-3">
+                <!-- Primary Profile -->
+                <div id="profile-primary-card" class="bg-slate-800/50 p-4 rounded-xl border border-slate-700">
+                    <label id="profile-primary-label" class="flex items-center gap-2 text-blue-300 font-bold mb-3">
                         <i data-lucide="user" class="w-4 h-4"></i> Facu
                     </label>
                     <div class="grid grid-cols-3 gap-2">
@@ -1624,9 +1624,9 @@
                     </div>
                 </div>
 
-                <!-- Alma -->
-                <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700">
-                    <label class="flex items-center gap-2 text-pink-300 font-bold mb-3">
+                <!-- Secondary Profile -->
+                <div id="profile-secondary-card" class="bg-slate-800/50 p-4 rounded-xl border border-slate-700">
+                    <label id="profile-secondary-label" class="flex items-center gap-2 text-pink-300 font-bold mb-3">
                         <i data-lucide="user" class="w-4 h-4"></i> Alma
                     </label>
                     <div class="grid grid-cols-3 gap-2">
@@ -1706,17 +1706,17 @@
                 <p id="day-modal-status" class="text-sm text-[var(--text-dim)] font-bold uppercase mt-1">Sin registro</p>
             </div>
             <div class="space-y-4">
-                <button onclick="setDayTraining('alma')"
+                <button id="day-modal-btn-secondary" onclick="setDayTraining('alma')"
                     class="w-full px-4 py-4 bg-[var(--bg-panel-alt)] text-[var(--accent-alma)] border-2 border-[var(--border-strong)] hover:border-[var(--accent-alma)] hover:-translate-y-1 hover:shadow-lg font-black uppercase transition-all flex items-center justify-center gap-2">
-                    <i data-lucide="user" class="w-5 h-5"></i> Solo Alma
+                    <i data-lucide="user" class="w-5 h-5"></i> <span id="day-modal-secondary-label">Solo Alma</span>
                 </button>
-                <button onclick="setDayTraining('facu')"
+                <button id="day-modal-btn-primary" onclick="setDayTraining('facu')"
                     class="w-full px-4 py-4 bg-[var(--bg-panel-alt)] text-[var(--accent-facu)] border-2 border-[var(--border-strong)] hover:border-[var(--accent-facu)] hover:-translate-y-1 hover:shadow-lg font-black uppercase transition-all flex items-center justify-center gap-2">
-                    <i data-lucide="user" class="w-5 h-5"></i> Solo Facu
+                    <i data-lucide="user" class="w-5 h-5"></i> <span id="day-modal-primary-label">Solo Facu</span>
                 </button>
-                <button onclick="setDayTraining('both')"
+                <button id="day-modal-btn-both" onclick="setDayTraining('both')"
                     class="w-full px-4 py-4 bg-[var(--bg-panel-alt)] text-[var(--accent-vigor)] border-2 border-[var(--border-strong)] hover:border-[var(--accent-vigor)] hover:-translate-y-1 hover:shadow-lg font-black uppercase transition-all flex items-center justify-center gap-2">
-                    <i data-lucide="users" class="w-5 h-5"></i> Ambos
+                    <i data-lucide="users" class="w-5 h-5"></i> <span id="day-modal-both-label">Ambos</span>
                 </button>
                 <button onclick="setDayTraining('clear')"
                     class="w-full px-4 py-4 bg-[#ff0055] text-white border-2 border-black hover:-translate-y-1 hover:shadow-lg font-black uppercase transition-all flex items-center justify-center gap-2 mt-4">
@@ -2052,14 +2052,14 @@
                         </div>
                         <div>
                             <div class="flex items-center gap-2">
-                                <span class="text-base sm:text-lg font-black text-white font-mono leading-none group-hover:text-[var(--accent-facu)] transition-colors">
+                                <span id="gatekeeper-primary-name" class="text-base sm:text-lg font-black text-white font-mono leading-none group-hover:text-[var(--accent-facu)] transition-colors">
                                     FACUNDO
                                 </span>
                                 <span class="text-[8px] font-black uppercase font-mono px-1.5 py-0.5 rounded bg-[var(--accent-facu)]/20 text-[var(--accent-facu)] border border-[var(--accent-facu)]/40">
                                     SOLO
                                 </span>
                             </div>
-                            <span class="text-[10px] sm:text-[11px] text-slate-400 font-medium block mt-0.5">
+                            <span id="gatekeeper-primary-desc" class="text-[10px] sm:text-[11px] text-slate-400 font-medium block mt-0.5">
                                 Series y pesos individuales de Facu
                             </span>
                         </div>
@@ -2078,14 +2078,14 @@
                         </div>
                         <div>
                             <div class="flex items-center gap-2">
-                                <span class="text-base sm:text-lg font-black text-white font-mono leading-none group-hover:text-[var(--accent-alma)] transition-colors">
+                                <span id="gatekeeper-secondary-name" class="text-base sm:text-lg font-black text-white font-mono leading-none group-hover:text-[var(--accent-alma)] transition-colors">
                                     ALMA
                                 </span>
                                 <span class="text-[8px] font-black uppercase font-mono px-1.5 py-0.5 rounded bg-[var(--accent-alma)]/20 text-[var(--accent-alma)] border border-[var(--accent-alma)]/40">
                                     SOLO
                                 </span>
                             </div>
-                            <span class="text-[10px] sm:text-[11px] text-slate-400 font-medium block mt-0.5">
+                            <span id="gatekeeper-secondary-desc" class="text-[10px] sm:text-[11px] text-slate-400 font-medium block mt-0.5">
                                 Series y pesos individuales de Alma
                             </span>
                         </div>
@@ -2741,6 +2741,106 @@
                 </div>
             </div>
 
+            <!-- Training Mode (Solo / Duo) -->
+            <div id="account-duo-section" class="pt-3 border-t border-[var(--border-strong)] space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-mono uppercase tracking-wider text-[var(--text-dim)]">Modo de entrenamiento</span>
+                    <span id="account-duo-mode-badge"
+                        class="px-2 py-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[10px] font-mono uppercase tracking-wider text-[var(--text-dim)]">
+                        Solo
+                    </span>
+                </div>
+
+                <div id="account-duo-feedback" class="hidden p-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs text-[var(--text-main)]"></div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <button type="button" id="btn-account-mode-solo" onclick="switchAccountTrainingMode('solo')"
+                        class="py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors">
+                        <i data-lucide="user" class="w-4 h-4"></i>
+                        <span>Solo</span>
+                    </button>
+                    <button type="button" id="btn-account-mode-duo" onclick="switchAccountTrainingMode('duo')"
+                        class="py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors">
+                        <i data-lucide="users" class="w-4 h-4"></i>
+                        <span>Dúo</span>
+                    </button>
+                </div>
+
+                <!-- Unlinked Duo Sub-box -->
+                <div id="account-duo-unlinked-box" class="hidden p-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-3">
+                    <div class="space-y-2">
+                        <button type="button" id="btn-account-duo-generate" onclick="generateDuoInvite('account')"
+                            class="w-full py-2 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-1.5 transition-colors">
+                            <i data-lucide="key-round" class="w-3.5 h-3.5 text-[var(--accent-vigor)]"></i>
+                            <span>Generar código para mi compañero</span>
+                        </button>
+                        <div id="account-duo-code-box" class="hidden p-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] flex items-center justify-between gap-2">
+                            <div>
+                                <span id="account-duo-code-text" class="font-mono text-sm font-bold tracking-widest text-[var(--text-main)]">DUO-XXXX</span>
+                                <span class="block text-[10px] text-[var(--text-dim)]">Válido por 24 horas</span>
+                            </div>
+                            <button type="button" onclick="copyDuoInviteCode()" aria-label="Copiar código de dúo"
+                                class="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-main)] flex items-center gap-1">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                                <span>Copiar</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="pt-2 border-t border-[var(--border-strong)] space-y-2">
+                        <label for="account-duo-join-input" class="block text-[11px] font-medium text-[var(--text-dim)]">
+                            Ingresar código de un compañero
+                        </label>
+                        <div class="flex items-center gap-2">
+                            <input type="text" id="account-duo-join-input" maxlength="10" placeholder="DUO-XXXX"
+                                class="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-mono uppercase tracking-wider text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                            <button type="button" id="btn-account-duo-join-submit" onclick="submitAccountDuoJoin()"
+                                class="px-3 py-1.5 rounded-lg vigor-accent-btn text-xs font-semibold shrink-0">
+                                Vincularme
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Linked Duo Sub-box -->
+                <div id="account-duo-linked-box" class="hidden p-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span id="account-duo-partner-dot" class="w-3 h-3 rounded-full shrink-0 bg-[var(--accent-vigor)]"></span>
+                            <div class="min-w-0">
+                                <p id="account-duo-partner-name" class="text-xs font-bold text-[var(--text-main)] truncate">Compañero</p>
+                                <p class="text-[11px] text-[var(--text-dim)]">Dúo activo (rutinas e historial compartidos)</p>
+                            </div>
+                        </div>
+                        <span class="px-2 py-0.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel)] text-[10px] font-mono uppercase text-[var(--accent-vigor)] shrink-0">
+                            Vinculado
+                        </span>
+                    </div>
+
+                    <button type="button" id="btn-account-duo-unlink-trigger" onclick="toggleUnlinkDuoConfirmation(true)"
+                        class="w-full py-2 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-red-500/50 text-xs font-semibold text-red-400 flex items-center justify-center gap-1.5 transition-colors">
+                        <i data-lucide="unlink" class="w-3.5 h-3.5"></i>
+                        <span>Desvincular dúo</span>
+                    </button>
+
+                    <div id="account-duo-unlink-confirm" class="hidden p-3 rounded-lg border border-red-500/40 bg-red-500/10 space-y-2">
+                        <p class="text-xs text-[var(--text-main)] leading-relaxed">
+                            Nadie pierde sus rutinas, historial de entrenamiento ni registros de nutrición. Ambos volverán al modo Solo de forma inmediata.
+                        </p>
+                        <div class="flex items-center gap-2">
+                            <button type="button" onclick="toggleUnlinkDuoConfirmation(false)"
+                                class="flex-1 py-1.5 px-2.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-medium text-[var(--text-main)]">
+                                Cancelar
+                            </button>
+                            <button type="button" id="btn-account-duo-unlink-confirm" onclick="confirmUnlinkDuo()"
+                                class="flex-1 py-1.5 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-semibold text-white">
+                                Confirmar desvinculación
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Privacy & Session Actions -->
             <div class="pt-3 border-t border-[var(--border-strong)] space-y-2.5">
                 <button type="button" onclick="openPrivacyPolicyModal()"
@@ -2779,6 +2879,105 @@
                         </button>
                     </div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Onboarding Modal (1-Step Solo vs Duo) -->
+    <div id="onboarding-modal"
+        class="fixed inset-0 z-[112] hidden items-center justify-center p-4 bg-black/85 backdrop-blur-sm overflow-y-auto">
+        <div class="vigor-surface-card w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-panel)] p-6 shadow-2xl space-y-5 my-auto">
+            <div class="space-y-1">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] flex items-center justify-center text-[var(--accent-vigor)] shrink-0">
+                        <i data-lucide="compass" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-lg font-bold text-[var(--text-main)] leading-tight">Cómo entrenás</h2>
+                        <p class="text-xs text-[var(--text-dim)]">Podés cambiarlo cuando quieras desde Mi cuenta</p>
+                    </div>
+                </div>
+            </div>
+
+            <div id="onboarding-duo-error" class="hidden p-3 rounded-xl border border-red-500/40 bg-red-500/10 text-xs text-red-400"></div>
+
+            <div id="onboarding-mode-choices" class="grid grid-cols-1 gap-3">
+                <button type="button" id="btn-onboarding-solo" onclick="completeOnboardingSolo()"
+                    class="w-full p-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--accent-vigor)] text-left flex items-center justify-between gap-3 transition-colors">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-10 h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] flex items-center justify-center text-[var(--accent-vigor)] shrink-0">
+                            <i data-lucide="user" class="w-5 h-5"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-sm font-bold text-[var(--text-main)]">Entreno Solo</p>
+                            <p class="text-xs text-[var(--text-dim)]">Seguimiento personal sin pantallas ni botones de pareja</p>
+                        </div>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-[var(--text-dim)] shrink-0"></i>
+                </button>
+
+                <button type="button" id="btn-onboarding-duo" onclick="selectOnboardingDuo()"
+                    class="w-full p-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--accent-vigor)] text-left flex items-center justify-between gap-3 transition-colors">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-10 h-10 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] flex items-center justify-center text-[var(--accent-vigor)] shrink-0">
+                            <i data-lucide="users" class="w-5 h-5"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-sm font-bold text-[var(--text-main)]">Entreno en Dúo</p>
+                            <p class="text-xs text-[var(--text-dim)]">Vinculate con un compañero para entrenar e hidratarse juntos</p>
+                        </div>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-[var(--text-dim)] shrink-0"></i>
+                </button>
+            </div>
+
+            <!-- Duo Pairing Sub-Panel -->
+            <div id="onboarding-duo-panel" class="hidden pt-3 border-t border-[var(--border-strong)] space-y-4">
+                <div class="p-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2.5">
+                    <p class="text-xs font-semibold text-[var(--text-main)]">Opción A: Invitar a tu compañero</p>
+                    <button type="button" id="btn-onboarding-generate-invite" onclick="generateDuoInvite('onboarding')"
+                        class="w-full py-2.5 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2 transition-colors">
+                        <i data-lucide="key-round" class="w-4 h-4 text-[var(--accent-vigor)]"></i>
+                        <span>Generar código para mi compañero</span>
+                    </button>
+
+                    <div id="duo-onboarding-code-box" class="hidden p-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)] space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                            <div id="duo-invite-code-display">
+                                <span id="onboarding-duo-code-text" class="font-mono text-lg font-bold tracking-widest text-[var(--text-main)]">DUO-XXXX</span>
+                                <span class="block text-[11px] text-[var(--text-dim)]">Válido por 24 horas</span>
+                            </div>
+                            <button type="button" onclick="copyDuoInviteCode()" aria-label="Copiar código de dúo"
+                                class="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                                <span>Copiar</span>
+                            </button>
+                        </div>
+                        <button type="button" onclick="continueOnboardingDuo()"
+                            class="w-full py-2 px-3 rounded-lg vigor-accent-btn text-xs font-semibold">
+                            Continuar en modo Dúo
+                        </button>
+                    </div>
+                </div>
+
+                <div class="p-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] space-y-2">
+                    <label for="duo-join-code-input" class="block text-xs font-semibold text-[var(--text-main)]">
+                        Opción B: Ingresar código de un compañero
+                    </label>
+                    <div class="flex items-center gap-2">
+                        <input type="text" id="duo-join-code-input" maxlength="10" placeholder="DUO-XXXX"
+                            class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-mono uppercase tracking-wider text-[var(--text-main)] outline-none focus:border-[var(--accent-vigor)]">
+                        <button type="button" id="btn-onboarding-join-submit" onclick="submitOnboardingDuoJoin()"
+                            class="px-3.5 py-2 rounded-lg vigor-accent-btn text-xs font-semibold shrink-0">
+                            Vincularme
+                        </button>
+                    </div>
+                </div>
+
+                <button type="button" onclick="skipDuoOnboarding()"
+                    class="w-full py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-transparent hover:bg-[var(--bg-panel-alt)] text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text-main)] transition-colors">
+                    Omitir y vincular más tarde
+                </button>
             </div>
         </div>
     </div>
@@ -2826,6 +3025,7 @@
 
     <script src="config.js"></script>
     <script src="auth-core.js"></script>
+    <script src="duo-core.js"></script>
     <script src="nutrition-core.js"></script>
     <script src="barcode-scanner.js"></script>
     <script src="script.js" defer></script>
