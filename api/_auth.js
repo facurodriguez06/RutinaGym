@@ -27,7 +27,9 @@ function extractOriginHeader(reqOrOrigin) {
 
 function resolveCorsHeaders(reqOrOrigin, methods = DEFAULT_CORS_METHODS, extraAllowedOrigins) {
   const origin = extractOriginHeader(reqOrOrigin);
-  const extraHosts = extraAllowedOrigins !== undefined ? extraAllowedOrigins : process.env.CORS_ALLOWED_ORIGINS;
+  const extraHosts = extraAllowedOrigins !== undefined
+    ? extraAllowedOrigins
+    : typeof process !== "undefined" ? process.env?.CORS_ALLOWED_ORIGINS : undefined;
   const headers = {
     Vary: "Origin",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey",
@@ -43,17 +45,17 @@ function resolveCorsHeaders(reqOrOrigin, methods = DEFAULT_CORS_METHODS, extraAl
   return headers;
 }
 
-function setCorsHeaders(res, reqOrOrigin, methods = DEFAULT_CORS_METHODS) {
-  const headers = resolveCorsHeaders(reqOrOrigin, methods);
+function setCorsHeaders(res, reqOrOrigin, methods = DEFAULT_CORS_METHODS, extraAllowedOrigins) {
+  const headers = resolveCorsHeaders(reqOrOrigin, methods, extraAllowedOrigins);
   for (const [key, value] of Object.entries(headers)) {
     res.setHeader(key, value);
   }
 }
 
-function sendJson(res, status, body, reqOrOrigin, methods = DEFAULT_CORS_METHODS) {
+function sendJson(res, status, body, reqOrOrigin, methods = DEFAULT_CORS_METHODS, extraAllowedOrigins) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  setCorsHeaders(res, reqOrOrigin, methods);
+  setCorsHeaders(res, reqOrOrigin, methods, extraAllowedOrigins);
   res.end(JSON.stringify(body));
 }
 
@@ -152,7 +154,7 @@ function readJsonBody(req, maxBytes = DEFAULT_MAX_AUTH_BODY_BYTES, { destroyOnLi
 }
 
 async function verifyRequestAuth(reqOrRequest, { env, fetchImpl, requireAuth = false } = {}) {
-  const resolvedEnv = env || process.env;
+  const resolvedEnv = env || (typeof process !== "undefined" ? process.env : {});
   const authEnforced = Boolean(
     requireAuth || String(resolvedEnv.AUTH_REQUIRED || "").trim().toLowerCase() === "true",
   );

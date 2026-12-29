@@ -557,11 +557,14 @@ function createStateHandler({
   env,
 } = {}) {
   return async function handler(req, res) {
+    const resolvedEnv = env || (typeof process !== "undefined" ? process.env : {});
+    const extraAllowedOrigins = resolvedEnv.CORS_ALLOWED_ORIGINS;
+    const respond = (status, body) => sendJson(res, status, body, req, CORS_METHODS, extraAllowedOrigins);
     res.setHeader("Cache-Control", "no-store");
     const method = (req.method || "GET").toUpperCase();
     if (method === "OPTIONS") {
       res.statusCode = 204;
-      setCorsHeaders(res, req, CORS_METHODS);
+      setCorsHeaders(res, req, CORS_METHODS, extraAllowedOrigins);
       res.end();
       return;
     }
@@ -569,35 +572,28 @@ function createStateHandler({
     const bodyPromise = method === "POST" || method === "PUT" ? jsonBody(req) : null;
     if (bodyPromise) bodyPromise.catch(() => {});
 
-    const resolvedEnv = env || process.env;
     const auth = await authImpl(req, { env: resolvedEnv, requireAuth: requireAuth || method === "DELETE" });
     if (!auth.ok) {
-      return sendJson(
-        res,
-        auth.status,
-        { errorCode: auth.errorCode, error: auth.error },
-        req,
-        CORS_METHODS,
-      );
+      return respond(auth.status, { errorCode: auth.errorCode, error: auth.error });
     }
 
     const authUid = !auth.bypass && auth.user?.id ? String(auth.user.id) : null;
     if (!authUid && (requireAuth || method === "DELETE")) {
-      return sendJson(res, 401, { errorCode: "AUTH_REQUIRED", error: "Iniciá sesión para continuar." }, req, CORS_METHODS);
+      return respond(401, { errorCode: "AUTH_REQUIRED", error: "Iniciá sesión para continuar." });
     }
 
     if (!hasSupabaseConfigImpl()) {
-      return sendJson(res, 500, { error: "Supabase server config missing" }, req, CORS_METHODS);
+      return respond(500, { error: "Supabase server config missing" });
     }
 
     if (method === "DELETE") {
       const parameters = new URL(req.url, "http://localhost").searchParams;
       const routineId = parameters.get("routine_id") || "";
       if (parameters.has("partner_id")) {
-        return sendJson(res, 403, { errorCode: "FORBIDDEN_USER_SCOPE", error: "Solo podés eliminar rutinas propias." }, req, CORS_METHODS);
+        return respond(403, { errorCode: "FORBIDDEN_USER_SCOPE", error: "Solo podés eliminar rutinas propias." });
       }
       if (!/^[a-zA-Z0-9_-]{1,200}$/.test(routineId)) {
-        return sendJson(res, 400, { errorCode: "INVALID_ROUTINE_ID", error: "Identificador de rutina inválido." }, req, CORS_METHODS);
+        return respond(400, { errorCode: "INVALID_ROUTINE_ID", error: "Identificador de rutina inválido." });
       }
       const filters = new URLSearchParams({ id: `eq.${routineId}`, user_id: `eq.${authUid}`, is_base: "eq.false" });
       try {
@@ -607,11 +603,11 @@ function createStateHandler({
           body: JSON.stringify({ deleted_at: new Date().toISOString(), is_active: false }),
         });
         if (!Array.isArray(rows) || !rows.length) {
-          return sendJson(res, 404, { error: "Rutina no disponible." }, req, CORS_METHODS);
+          return respond(404, { error: "Rutina no disponible." });
         }
-        return sendJson(res, 200, { ok: true, deletedRoutineId: routineId }, req, CORS_METHODS);
+        return respond(200, { ok: true, deletedRoutineId: routineId });
       } catch (_) {
-        return sendJson(res, 502, { error: "No se pudo eliminar la rutina." }, req, CORS_METHODS);
+        return respond(502, { error: "No se pudo eliminar la rutina." });
       }
     }
 
@@ -625,13 +621,7 @@ function createStateHandler({
           supabaseFetchImpl,
         });
         if (!partnerScope.ok) {
-          return sendJson(
-            res,
-            partnerScope.status,
-            { errorCode: partnerScope.errorCode, error: partnerScope.error },
-            req,
-            CORS_METHODS,
-          );
+          return respond(partnerScope.status, { errorCode: partnerScope.errorCode, error: partnerScope.error });
         }
 
         const privateUidFilter = authUid ? `user_id=eq.${encodeURIComponent(authUid)}&` : "";
@@ -663,7 +653,7 @@ function createStateHandler({
           ),
         ]);
 
-        return sendJson(res, 200, {
+        return respond(200, {
           profiles: profiles || [],
           routines: (routines || []).filter(routine => !routine.deleted_at),
           routine_days: [],
@@ -673,9 +663,9 @@ function createStateHandler({
           water_state: water || [],
           nutrition_goals: nutritionGoals,
           nutrition_meals: nutritionMeals,
-        }, req, CORS_METHODS);
+        });
       } catch (error) {
-        return sendJson(res, 500, { error: error.message }, req, CORS_METHODS);
+        return respond(500, { error: error.message });
       }
     }
 
@@ -686,7 +676,7 @@ function createStateHandler({
         let payload = body.payload || body;
 
         if (action !== "save" && action !== "migrate") {
-          return sendJson(res, 400, { error: "Invalid action" }, req, CORS_METHODS);
+          return respond(400, { error: "Invalid action" });
         }
 
         const scopeCheck = await enforceAuthenticatedStateScope({
@@ -698,13 +688,7 @@ function createStateHandler({
           supabaseFetchImpl,
         });
         if (!scopeCheck.ok) {
-          return sendJson(
-            res,
-            scopeCheck.status,
-            { errorCode: scopeCheck.errorCode, error: scopeCheck.error },
-            req,
-            CORS_METHODS,
-          );
+          return respond(scopeCheck.status, { errorCode: scopeCheck.errorCode, error: scopeCheck.error });
         }
         payload = scopeCheck.payload;
 
@@ -718,10 +702,10 @@ function createStateHandler({
 
         const coreRejected = coreSettled.filter((item) => item.status === "rejected");
         if (coreRejected.length) {
-          return sendJson(res, 500, {
+          return respond(500, {
             ok: false,
             error: coreRejected[0].reason?.message || "Cloud save failed",
-          }, req, CORS_METHODS);
+          });
         }
 
         let nutritionSaved = 0;
@@ -738,15 +722,15 @@ function createStateHandler({
         }
 
         if (nutritionErrors.length && coreSettled.length === 0) {
-          return sendJson(res, 500, {
+          return respond(500, {
             ok: false,
             error: nutritionErrors[0]?.message || "Nutrition cloud save failed",
-          }, req, CORS_METHODS);
+          });
         }
 
-        return sendJson(res, 200, { ok: true, saved: coreSettled.length + nutritionSaved }, req, CORS_METHODS);
+        return respond(200, { ok: true, saved: coreSettled.length + nutritionSaved });
       } catch (error) {
-        return sendJson(res, 500, { error: error.message }, req, CORS_METHODS);
+        return respond(500, { error: error.message });
       }
     }
 
@@ -764,13 +748,7 @@ function createStateHandler({
           supabaseFetchImpl,
         });
         if (!scopeCheck.ok) {
-          return sendJson(
-            res,
-            scopeCheck.status,
-            { errorCode: scopeCheck.errorCode, error: scopeCheck.error },
-            req,
-            CORS_METHODS,
-          );
+          return respond(scopeCheck.status, { errorCode: scopeCheck.errorCode, error: scopeCheck.error });
         }
         payload = scopeCheck.payload;
 
@@ -790,7 +768,7 @@ function createStateHandler({
         const coreRejected = coreSettled.filter((item) => item.status === "rejected");
         if (coreRejected.length) {
           coreRejected.forEach((r) => console.error("[PUT] Rejected:", r.reason?.message));
-          return sendJson(res, 500, { ok: false, error: coreRejected[0].reason?.message || "Cloud seed failed" }, req, CORS_METHODS);
+          return respond(500, { ok: false, error: coreRejected[0].reason?.message || "Cloud seed failed" });
         }
 
         let nutritionSeeded = 0;
@@ -804,17 +782,17 @@ function createStateHandler({
           }
         }
 
-        return sendJson(res, 200, { ok: true, seeded: coreSettled.length + nutritionSeeded }, req, CORS_METHODS);
+        return respond(200, { ok: true, seeded: coreSettled.length + nutritionSeeded });
       } catch (error) {
-        return sendJson(res, 500, { error: error.message }, req, CORS_METHODS);
+        return respond(500, { error: error.message });
       }
     }
 
-    return sendJson(res, 405, { error: "Method not allowed" }, req, CORS_METHODS);
+    return respond(405, { error: "Method not allowed" });
   };
 }
 
-function createConfiguredStateHandler(env) {
+function createConfiguredStateHandler(env = typeof process !== "undefined" ? process.env : {}) {
   return (req, res) => {
     const service = createSupabaseRestClient(env);
     const caller = createSupabaseRestClient(env, { token: extractBearerToken(req).token });
@@ -828,7 +806,7 @@ function createConfiguredStateHandler(env) {
   };
 }
 
-const handler = (req, res) => createConfiguredStateHandler(process.env)(req, res);
+const handler = (req, res) => createConfiguredStateHandler()(req, res);
 handler.createStateHandler = createStateHandler;
 handler.createConfiguredStateHandler = createConfiguredStateHandler;
 

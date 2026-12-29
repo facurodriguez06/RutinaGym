@@ -108,6 +108,7 @@ function mockDatabase() {
     if (method === 'POST') {
       const row = { archived: false, ...JSON.parse(options.body) };
       assert.equal(row.user_id, SELF);
+      assert.doesNotMatch(row.notes ?? '', /\r/);
       if (row.name === 'Límite alcanzado') return Response.json({ code: 'VCR01' }, { status: 400 });
       exercises.push(row);
       return Response.json([row], { status: 201 });
@@ -119,7 +120,11 @@ function mockDatabase() {
       (!id || id === 'eq.' + row.id) &&
       (!url.searchParams.has('archived') || row.archived === false)
     ));
-    if (method === 'PATCH') rows.forEach(row => Object.assign(row, JSON.parse(options.body)));
+    if (method === 'PATCH') {
+      const patch = JSON.parse(options.body);
+      assert.doesNotMatch(patch.notes ?? '', /\r/);
+      rows.forEach(row => Object.assign(row, patch));
+    }
     if (method === 'DELETE') rows.forEach(row => exercises.splice(exercises.indexOf(row), 1));
     return Response.json(rows);
   };
@@ -204,15 +209,18 @@ test('custom exercises CRUD requires JWT and isolates owner on Node, Vercel, and
       assert.equal((await post({ ...DATA, notes: 'x'.repeat(9000) })).status, 413);
       assert.equal((await post({ ...DATA, name: 'Límite alcanzado' })).status, 409);
 
-      const created = await post(DATA);
+      const created = await post({ ...DATA, notes: 'Primera\r\nSegunda\rTercera' });
       assert.equal(created.status, 201);
       const { exercise } = await created.json();
       assert.match(exercise.id, /^custom-[0-9a-f-]{36}$/);
       assert.equal(exercise.source, 'custom');
       assert.equal(exercise.defaultReps, '8-12');
-      const patched = await modify('PATCH', exercise.id, { defaultRestSec: 120 });
+      assert.equal(exercise.notes, 'Primera\nSegunda\nTercera');
+      const patched = await modify('PATCH', exercise.id, { defaultRestSec: 120, notes: 'Nueva\r\nNota\rFinal' });
       assert.equal(patched.status, 200);
-      assert.equal((await patched.json()).exercise.defaultRestSec, 120);
+      const { exercise: updatedExercise } = await patched.json();
+      assert.equal(updatedExercise.defaultRestSec, 120);
+      assert.equal(updatedExercise.notes, 'Nueva\nNota\nFinal');
       assert.equal((await modify('PATCH', PARTNER_EXERCISE, { name: 'No permitido' })).status, 404);
       assert.equal((await modify('DELETE', PARTNER_EXERCISE)).status, 404);
       const savedBlock = { ...BLOCK, exerciseId: exercise.id, exerciseName: exercise.name };

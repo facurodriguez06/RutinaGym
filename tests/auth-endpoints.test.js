@@ -1012,3 +1012,41 @@ test('server.js routes /api/auth/register-invite, /api/auth/account, OPTIONS /ap
   assert.equal(evilOptRes.statusCode, 204);
   assert.equal(evilOptRes.getHeader('access-control-allow-origin'), undefined);
 });
+
+test('auth CORS helpers support a runtime without process and explicit origins', () => {
+  const { readFileSync } = require('node:fs');
+  const { createRequire } = require('node:module');
+  const { runInNewContext } = require('node:vm');
+  const filename = require.resolve('../api/_auth.js');
+  const module = { exports: {} };
+  runInNewContext(readFileSync(filename, 'utf8'), { module, require: createRequire(filename) });
+  const { resolveCorsHeaders, sendJson } = module.exports;
+  const extraOrigin = 'https://preview-vigor.example';
+  assert.equal(resolveCorsHeaders('https://vigorgym.pages.dev')['Access-Control-Allow-Origin'], 'https://vigorgym.pages.dev');
+  assert.equal(resolveCorsHeaders(extraOrigin)['Access-Control-Allow-Origin'], undefined);
+
+  const res = createMockRes();
+  sendJson(res, 401, { error: 'Unauthorized' }, extraOrigin, undefined, extraOrigin);
+  assert.equal(res.getHeader('access-control-allow-origin'), extraOrigin);
+});
+
+test('Pages state forwards its CORS allowlist on preflight and authentication failure', async () => {
+  const { onRequest } = await import('../functions/api/state.js');
+  const origin = 'https://preview-vigor.example';
+  const env = { CORS_ALLOWED_ORIGINS: origin };
+  async function request(method, requestOrigin = origin) {
+    return onRequest({
+      request: new Request('https://vigorgym.pages.dev/api/state', { method, headers: { Origin: requestOrigin } }),
+      env,
+    });
+  }
+
+  for (const [method, status] of [['OPTIONS', 204], ['GET', 401]]) {
+    const res = await request(method);
+    assert.equal(res.status, status);
+    assert.equal(res.headers.get('access-control-allow-origin'), origin);
+    assert.equal(res.headers.get('vary'), 'Origin');
+  }
+
+  assert.equal((await request('OPTIONS', 'https://other.example')).headers.get('access-control-allow-origin'), null);
+});

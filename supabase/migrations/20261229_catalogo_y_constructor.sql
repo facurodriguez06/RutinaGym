@@ -8,6 +8,18 @@ ALTER TABLE public.training_history
 ALTER TABLE public.routines
   ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 
+-- Las escrituras de /api/state usan el JWT del usuario. Declarar los permisos
+-- para que los upserts y la baja lógica funcionen con RLS sin grants por defecto.
+GRANT SELECT ON TABLE public.profiles TO authenticated;
+GRANT INSERT (id, display_name, training_mode, theme_mode, accent_color, weight_unit),
+  UPDATE (id, display_name, training_mode, theme_mode, accent_color, weight_unit)
+  ON TABLE public.profiles TO authenticated;
+
+GRANT SELECT, INSERT, UPDATE ON TABLE
+  public.routines, public.training_history, public.gamification,
+  public.water_state, public.nutrition_goals, public.nutrition_meals
+  TO authenticated;
+
 -- Los guardados de clientes desactualizados no reactivan las rutinas eliminadas.
 CREATE OR REPLACE FUNCTION public.keep_routine_deletion()
 RETURNS trigger

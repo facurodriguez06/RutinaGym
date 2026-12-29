@@ -77,6 +77,17 @@ test('each template contains valid ordered catalog blocks and returns independen
   assert.equal(Catalog.getRoutineTemplates()[0].days[0].exercises[0].notes, '');
 });
 
+test('custom exercise notes normalize CRLF and CR without admitting unsafe text', () => {
+  const exercise = { name: 'Remo', muscleGroup: 'espalda', equipment: 'mancuernas' };
+  const validated = Catalog.validateCustomExercise({ ...exercise, notes: ' Primera\r\nSegunda\rTercera\tserie ' });
+  assert.equal(validated.ok, true);
+  assert.equal(validated.value.notes, 'Primera\nSegunda\nTercera\tserie');
+
+  for (const notes of ['Primera\r\nSegunda\u000bserie', 'Primera\r\n<b>Segunda</b>', 'Primera\rhttps://example.com']) {
+    assert.equal(Catalog.validateCustomExercise({ ...exercise, notes }).ok, false);
+  }
+});
+
 test('custom and routine blocks enforce bounded numeric, textual and optional fields', () => {
   const exercise = { name: '  Curl concentrado ', muscleGroup: 'biceps_antebrazo', equipment: 'mancuernas' };
   assert.deepEqual(Catalog.validateCustomExercise(exercise), {

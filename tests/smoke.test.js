@@ -297,6 +297,26 @@ test("migration locks public.profiles privileged columns and ensures ON DELETE C
   assert.match(migrationSql, /routine_exercises[\s\S]*ON DELETE CASCADE/);
 });
 
+test("catalog migration grants JWT state writes without privileged profile updates", () => {
+  const sql = readFile("supabase/migrations/20261229_catalogo_y_constructor.sql");
+  assert.match(sql, /GRANT SELECT ON TABLE public\.profiles TO authenticated;/i);
+
+  const profileGrant = sql.match(/GRANT INSERT \(([^)]+)\),\s*UPDATE \(([^)]+)\)\s+ON TABLE public\.profiles TO authenticated;/i);
+  assert.ok(profileGrant, "Expected column grants for profile upserts");
+  for (const columns of profileGrant.slice(1)) {
+    assert.deepEqual(columns.split(",").map(column => column.trim()), [
+      "id", "display_name", "training_mode", "theme_mode", "accent_color", "weight_unit",
+    ]);
+  }
+
+  const stateGrant = sql.match(/GRANT SELECT, INSERT, UPDATE ON TABLE\s+([^;]+?)\s+TO authenticated;/i);
+  assert.ok(stateGrant, "Expected table grants for state upserts and the routine tombstone");
+  assert.deepEqual(stateGrant[1].split(",").map(table => table.trim()), [
+    "public.routines", "public.training_history", "public.gamification",
+    "public.water_state", "public.nutrition_goals", "public.nutrition_meals",
+  ]);
+});
+
 test("index.html renders #onboarding-modal and #account-duo-section inside #account-settings-modal without emojis or gradients", () => {
   const indexHtml = readFile("index.html");
 
