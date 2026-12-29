@@ -1,9 +1,10 @@
-const { hasSupabaseConfig, supabaseFetch } = require("./_supabase");
-const { setCorsHeaders, sendJson, verifyRequestAuth } = require("./_auth");
+const { createSupabaseRestClient, hasSupabaseConfig, supabaseFetch } = require("./_supabase");
+const { extractBearerToken, setCorsHeaders, sendJson, verifyRequestAuth } = require("./_auth");
 
 const CORS_METHODS = "GET, POST, PUT, DELETE, OPTIONS";
 
 function jsonBody(req) {
+  if (typeof req?.json === "function") return req.json();
   if (req && req.body !== undefined) {
     if (req.body === null) return Promise.resolve({});
     if (typeof req.body === "string") {
@@ -427,7 +428,8 @@ function buildCoreUpserts(fetchFn, payload) {
     results.push(upsertTable(fetchFn, "profiles?on_conflict=id", payload.profile));
   }
   if (Array.isArray(payload.routines) && payload.routines.length > 0) {
-    results.push(upsertTable(fetchFn, "routines?on_conflict=id", payload.routines));
+    const rows = payload.routines.map(({ deleted_at, ...routine }) => routine);
+    results.push(upsertTable(fetchFn, "routines?on_conflict=id", rows));
   }
   if (Array.isArray(payload.routine_days) && payload.routine_days.length > 0) {
     results.push(upsertTable(fetchFn, "routine_days?on_conflict=id", payload.routine_days));
@@ -550,9 +552,12 @@ function createStateHandler({
   supabaseFetchImpl = supabaseFetch,
   hasSupabaseConfigImpl = hasSupabaseConfig,
   authImpl = verifyRequestAuth,
+  requireAuth = false,
+  supabaseWriteImpl = supabaseFetchImpl,
   env,
 } = {}) {
   return async function handler(req, res) {
+    res.setHeader("Cache-Control", "no-store");
     const method = (req.method || "GET").toUpperCase();
     if (method === "OPTIONS") {
       res.statusCode = 204;
@@ -565,7 +570,7 @@ function createStateHandler({
     if (bodyPromise) bodyPromise.catch(() => {});
 
     const resolvedEnv = env || process.env;
-    const auth = await authImpl(req, { env: resolvedEnv });
+    const auth = await authImpl(req, { env: resolvedEnv, requireAuth: requireAuth || method === "DELETE" });
     if (!auth.ok) {
       return sendJson(
         res,
@@ -576,11 +581,39 @@ function createStateHandler({
       );
     }
 
+    const authUid = !auth.bypass && auth.user?.id ? String(auth.user.id) : null;
+    if (!authUid && (requireAuth || method === "DELETE")) {
+      return sendJson(res, 401, { errorCode: "AUTH_REQUIRED", error: "Iniciá sesión para continuar." }, req, CORS_METHODS);
+    }
+
     if (!hasSupabaseConfigImpl()) {
       return sendJson(res, 500, { error: "Supabase server config missing" }, req, CORS_METHODS);
     }
 
-    const authUid = !auth.bypass && auth.user?.id ? String(auth.user.id) : null;
+    if (method === "DELETE") {
+      const parameters = new URL(req.url, "http://localhost").searchParams;
+      const routineId = parameters.get("routine_id") || "";
+      if (parameters.has("partner_id")) {
+        return sendJson(res, 403, { errorCode: "FORBIDDEN_USER_SCOPE", error: "Solo podés eliminar rutinas propias." }, req, CORS_METHODS);
+      }
+      if (!/^[a-zA-Z0-9_-]{1,200}$/.test(routineId)) {
+        return sendJson(res, 400, { errorCode: "INVALID_ROUTINE_ID", error: "Identificador de rutina inválido." }, req, CORS_METHODS);
+      }
+      const filters = new URLSearchParams({ id: `eq.${routineId}`, user_id: `eq.${authUid}`, is_base: "eq.false" });
+      try {
+        const rows = await supabaseWriteImpl(`routines?${filters}`, {
+          method: "PATCH",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({ deleted_at: new Date().toISOString(), is_active: false }),
+        });
+        if (!Array.isArray(rows) || !rows.length) {
+          return sendJson(res, 404, { error: "Rutina no disponible." }, req, CORS_METHODS);
+        }
+        return sendJson(res, 200, { ok: true, deletedRoutineId: routineId }, req, CORS_METHODS);
+      } catch (_) {
+        return sendJson(res, 502, { error: "No se pudo eliminar la rutina." }, req, CORS_METHODS);
+      }
+    }
 
     if (method === "GET") {
       try {
@@ -632,7 +665,7 @@ function createStateHandler({
 
         return sendJson(res, 200, {
           profiles: profiles || [],
-          routines: routines || [],
+          routines: (routines || []).filter(routine => !routine.deleted_at),
           routine_days: [],
           routine_exercises: [],
           training_history: history || [],
@@ -675,8 +708,8 @@ function createStateHandler({
         }
         payload = scopeCheck.payload;
 
-        const coreResults = buildCoreUpserts(supabaseFetchImpl, payload);
-        const nutritionResults = buildNutritionUpserts(supabaseFetchImpl, payload);
+        const coreResults = buildCoreUpserts(supabaseWriteImpl, payload);
+        const nutritionResults = buildNutritionUpserts(supabaseWriteImpl, payload);
 
         const [coreSettled, nutritionSettled] = await Promise.all([
           Promise.allSettled(coreResults),
@@ -746,8 +779,8 @@ function createStateHandler({
         console.log("[PUT] routine_days count:", payload.routine_days?.length);
         console.log("[PUT] routine_exercises count:", payload.routine_exercises?.length);
 
-        const coreResults = buildCoreUpserts(supabaseFetchImpl, payload);
-        const nutritionResults = buildNutritionUpserts(supabaseFetchImpl, payload);
+        const coreResults = buildCoreUpserts(supabaseWriteImpl, payload);
+        const nutritionResults = buildNutritionUpserts(supabaseWriteImpl, payload);
 
         const [coreSettled, nutritionSettled] = await Promise.all([
           Promise.allSettled(coreResults),
@@ -781,7 +814,22 @@ function createStateHandler({
   };
 }
 
-const handler = createStateHandler();
+function createConfiguredStateHandler(env) {
+  return (req, res) => {
+    const service = createSupabaseRestClient(env);
+    const caller = createSupabaseRestClient(env, { token: extractBearerToken(req).token });
+    return createStateHandler({
+      supabaseFetchImpl: service.supabaseFetch,
+      hasSupabaseConfigImpl: service.hasSupabaseConfig,
+      supabaseWriteImpl: caller.supabaseFetch,
+      requireAuth: true,
+      env,
+    })(req, res);
+  };
+}
+
+const handler = (req, res) => createConfiguredStateHandler(process.env)(req, res);
 handler.createStateHandler = createStateHandler;
+handler.createConfiguredStateHandler = createConfiguredStateHandler;
 
 module.exports = handler;

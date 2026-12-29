@@ -6,6 +6,8 @@ const filesToCopy = [
   'script.js',
   'auth-core.js',
   'duo-core.js',
+  'catalog-core.js',
+  'routine-builder.js',
   'nutrition-core.js',
   'barcode-scanner.js',
   'styles.css',

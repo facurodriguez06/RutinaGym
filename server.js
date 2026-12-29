@@ -21,6 +21,9 @@ loadEnvFile(path.join(__dirname, ".env"));
 
 const { resolveCorsHeaders } = require("./api/_auth");
 const apiStateHandler = require("./api/state");
+const apiCustomExercisesHandler = require("./api/exercises/custom");
+const apiCustomExerciseItemHandler = require("./api/exercises/custom/[id]");
+const { CUSTOM_EXERCISES_PATH } = require("./api/exercises/_custom");
 const apiAnalyzeFoodHandler = require("./api/analyze-food");
 const apiBarcodeFoodHandler = require("./api/barcode-food");
 const apiAuthRegisterInviteHandler = require("./api/auth/register-invite");
@@ -144,6 +147,15 @@ function createRequestHandler() {
 
     if (url.pathname === "/api/duo/unlink") {
       return apiDuoUnlinkHandler(req, res);
+    }
+
+    if (url.pathname === CUSTOM_EXERCISES_PATH || url.pathname === `${CUSTOM_EXERCISES_PATH}/`) {
+      return apiCustomExercisesHandler(req, res);
+    }
+
+    if (url.pathname.startsWith(`${CUSTOM_EXERCISES_PATH}/`) &&
+        /^\/[^/]+\/?$/.test(url.pathname.slice(CUSTOM_EXERCISES_PATH.length))) {
+      return apiCustomExerciseItemHandler(req, res);
     }
 
     if (url.pathname === "/api/state") {

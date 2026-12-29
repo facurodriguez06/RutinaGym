@@ -84,7 +84,7 @@ function extractBearerToken(reqOrRequest) {
   return { present: true, valid: true, token: match[1] };
 }
 
-function readJsonBody(req, maxBytes = DEFAULT_MAX_AUTH_BODY_BYTES) {
+function readJsonBody(req, maxBytes = DEFAULT_MAX_AUTH_BODY_BYTES, { destroyOnLimit = true } = {}) {
   if (req && req.body !== undefined) {
     if (req.body === null) return Promise.resolve({});
     if (typeof req.body === "string") {
@@ -120,7 +120,7 @@ function readJsonBody(req, maxBytes = DEFAULT_MAX_AUTH_BODY_BYTES) {
       totalBytes += buf.length;
       if (totalBytes > maxBytes) {
         settled = true;
-        if (typeof req.destroy === "function") req.destroy();
+        if (destroyOnLimit && typeof req.destroy === "function") req.destroy();
         const err = new Error("Payload demasiado grande");
         err.status = 413;
         reject(err);

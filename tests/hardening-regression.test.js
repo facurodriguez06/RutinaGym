@@ -1480,6 +1480,7 @@ test('renderContent, openImageModal, and showExerciseHistory escape untrusted HT
       setTimeout: (fn) => { fn(); return 1; },
       parseReps: () => 10,
       parseRestTime: () => 60,
+      RoutineBuilder: require('../routine-builder.js'),
       getLastWeight: () => '',
       getLastReps: () => '',
       renderTimerCard: () => ({ className: '', innerHTML: '' }),
@@ -1490,7 +1491,7 @@ test('renderContent, openImageModal, and showExerciseHistory escape untrusted HT
       updateWeeklyStrip: () => {},
       safeCreateIcons: () => {},
     },
-    ['renderContent', 'openImageModal', 'showExerciseHistory'],
+    ['renderContent', 'getExerciseRestSeconds', 'openImageModal', 'showExerciseHistory'],
   );
 
   ctx.renderContent(true);
@@ -1519,6 +1520,7 @@ test('initializeRoutines namespaces default routine ID per authenticated user', 
   const stored = new Map();
   const ctx = createScriptHarness(
     {
+      RoutineBuilder: require('../routine-builder.js'),
       DEFAULT_ROUTINE: [{ day: 'Día 1', exercises: [] }],
       routinesList: [],
       activeRoutineId: 'routine-1',
@@ -1531,12 +1533,20 @@ test('initializeRoutines namespaces default routine ID per authenticated user', 
         removeItem: (k) => stored.delete(k),
       },
     },
-    ['getDefaultBaseRoutineId', 'initializeRoutines'],
+    ['getDefaultBaseRoutineId', 'routineOwnerId', 'initializeRoutines'],
   );
 
   ctx.initializeRoutines();
   assert.equal(ctx.routinesList[0].id, 'routine-user-uuid-999');
   assert.equal(ctx.activeRoutineId, 'routine-user-uuid-999');
+
+  stored.set('gymRoutinesList', JSON.stringify([
+    { id: 'partner-routine', userId: 'partner', data: [{ day: 'Ajeno', exercises: [] }] },
+  ]));
+  stored.set('gymActiveRoutineId', 'partner-routine');
+  ctx.initializeRoutines();
+  assert.equal(ctx.activeRoutineId, 'routine-user-uuid-999');
+  assert.equal(ctx.routineData[0].day, 'Día 1');
 });
 
 function makeMockEl(extra = {}) {
@@ -1838,8 +1848,9 @@ test('buildCloudPayload excludes read-only partner routines and applyCloudState 
   assert.equal(payload.routines.length, 1);
   assert.equal(payload.routines[0].id, 'routine-self');
   assert.equal(payload.routines[0].user_id, SELF_ID);
-  assert.equal(payload.routine_days.every((d) => d.routine_id === 'routine-self'), true);
-  assert.equal(payload.routine_exercises.every((e) => e.routine_day_id === 'day-routine-self'), true);
+  assert.equal(payload.routine_days.length, 0);
+  assert.equal(payload.routine_exercises.length, 0);
+  assert.equal(payload.routines[0].data[0].title, 'Push');
 
   // applyCloudState must not switch activeRoutineId to partner's active routine
   ctx.applyCloudState({

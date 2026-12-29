@@ -920,3 +920,103 @@ html:not(.dark) #account-duo-section input {
   background-color: #ffffff;
   color: #09090b;
 }
+
+/* Exercise library and routine builder */
+#routines-manager-modal {
+  z-index: 90;
+  background: rgb(0 0 0 / 72%);
+}
+
+.routine-panel {
+  box-sizing: border-box;
+  width: min(52rem, calc(100vw - 2rem));
+  max-height: 88dvh;
+  overflow: auto;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  color: var(--text-main);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+
+dialog.routine-panel {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+}
+
+.routine-panel::backdrop { background: rgb(0 0 0 / 72%); }
+.routine-panel [hidden] { display: none; }
+
+.routine-panel-header,
+.routine-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.routine-panel-header {
+  justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.routine-panel h2 { font-size: 1.25rem; font-weight: 800; }
+.routine-panel h3 { font-weight: 750; overflow-wrap: anywhere; }
+.routine-panel small { color: var(--text-secondary); overflow-wrap: anywhere; }
+
+.routine-stack { display: grid; gap: 0.75rem; }
+#routines-list-container { margin-top: 1rem; }
+
+.routine-card {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.875rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel-alt);
+  overflow-wrap: anywhere;
+}
+
+.routine-card p { color: var(--text-secondary); }
+.routine-card ol { padding-left: 1.25rem; list-style: decimal; }
+.routine-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 0.75rem; }
+.routine-field { display: grid; gap: 0.25rem; min-width: 0; font-size: 0.875rem; }
+
+.routine-panel :is(button, input, select, textarea) {
+  box-sizing: border-box;
+  color: var(--text-main);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-sm);
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+}
+
+.routine-panel button { min-width: 44px; font-weight: 700; }
+.routine-panel button:hover:not(:disabled) { border-color: currentColor; }
+.routine-panel button:disabled { opacity: 0.55; cursor: default; }
+.routine-panel button.routine-primary { color: #fff; background: #047857; border-color: #047857; }
+.routine-panel button.routine-danger { color: #fff; background: #b91c1c; border-color: #b91c1c; }
+.routine-panel :focus-visible { outline: 2px solid var(--accent-vigor); outline-offset: 2px; }
+.routine-panel textarea { min-height: 5rem; resize: vertical; }
+.routine-status { margin-bottom: 0.75rem; color: var(--text-secondary); }
+
+.routine-exercise-card {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+
+.routine-exercise-card .routine-actions { grid-column: 1 / -1; }
+
+.routine-exercise-thumb {
+  width: 4.5rem;
+  height: 4.5rem;
+  display: grid;
+  place-items: center;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  background: var(--bg-elevated);
+  font-weight: 800;
+}

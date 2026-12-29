@@ -643,20 +643,19 @@ const EXERCISE_IMAGES_MAP = {
 };
 
 function getExerciseImage(exercise) {
-  const name = typeof exercise === "string" ? exercise : (exercise && exercise.name ? exercise.name : "");
-  if (EXERCISE_IMAGES_MAP[name]) {
-    return EXERCISE_IMAGES_MAP[name];
-  }
-  if (exercise && exercise.image && exercise.image !== "./assets/exercises/squat.jpg") {
-    return exercise.image;
-  }
-  const cleanName = name.toLowerCase().trim();
-  for (const [key, path] of Object.entries(EXERCISE_IMAGES_MAP)) {
-    if (cleanName.includes(key.toLowerCase()) || key.toLowerCase().includes(cleanName)) {
-      return path;
-    }
-  }
-  return (exercise && exercise.image) ? exercise.image : "./assets/exercises/squat.jpg";
+  const name = typeof exercise === "string" ? exercise : (exercise?.exerciseName || exercise?.name || "");
+  if (String(exercise?.exerciseId || "").startsWith("custom-")) return "";
+  const direct = CatalogCore.BASE_EXERCISES.find(({ id }) => id === exercise?.exerciseId);
+  const legacy = CatalogCore.resolveExerciseByLegacyName(name);
+  const provided = CatalogCore.BASE_EXERCISES.find(({ image }) => image === exercise?.image);
+  return direct?.image || legacy?.image || provided?.image || (Object.hasOwn(EXERCISE_IMAGES_MAP, name) ? EXERCISE_IMAGES_MAP[name] : null) || "./assets/exercises/squat.jpg";
+}
+
+function getExerciseRestSeconds(exercise) {
+  const seconds = Number(exercise?.restSec);
+  return Number.isInteger(seconds) && seconds >= 15 && seconds <= 600
+    ? seconds
+    : parseRestTime(exercise?.notes || "");
 }
 
 function getDefaultBaseRoutineId() {
@@ -671,35 +670,23 @@ function initializeRoutines() {
   const defaultRoutineId = getDefaultBaseRoutineId();
   const storedList = localStorage.getItem("gymRoutinesList");
   const storedActiveId = localStorage.getItem("gymActiveRoutineId");
-  
-  if (storedList) {
-    routinesList = JSON.parse(storedList).map(r => ({
-      ...r,
-      isBase: r.isBase || r.id === "routine-1" || r.id === defaultRoutineId,
-    }));
-  } else {
-    // Initializer
-    routinesList = [
-      {
-        id: defaultRoutineId,
-        name: "Rutina Base",
-        data: DEFAULT_ROUTINE,
-        isBase: true,
-      }
-    ];
+  const owner = routineOwnerId();
+
+  routinesList = storedList ? JSON.parse(storedList).map((routine) => ({
+    ...routine,
+    isBase: routine.isBase || routine.id === "routine-1" || routine.id === defaultRoutineId,
+  })) : [];
+  let active = routinesList.find((routine) => routine.id === storedActiveId && RoutineBuilder.ownsRoutine(routine, owner))
+    || routinesList.find((routine) => RoutineBuilder.ownsRoutine(routine, owner));
+  if (!active) {
+    active = { id: defaultRoutineId, userId: owner, name: "Rutina Base", data: DEFAULT_ROUTINE, isBase: true };
+    routinesList.push(active);
     localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
   }
-  
-  if (storedActiveId) {
-    activeRoutineId = storedActiveId;
-  } else {
-    activeRoutineId = (routinesList[0] && routinesList[0].id) || defaultRoutineId;
-    localStorage.setItem("gymActiveRoutineId", activeRoutineId);
-  }
-  
-  // Set routineData global variable
-  const activeRoutine = routinesList.find(r => r.id === activeRoutineId) || routinesList[0];
-  routineData = activeRoutine.data;
+
+  activeRoutineId = active.id;
+  routineData = active.data;
+  localStorage.setItem("gymActiveRoutineId", activeRoutineId);
 }
 
 const PRIMARY_FACU_ID = "197ab9a4-e3e6-40d3-8b61-55b3da6c1085";
@@ -818,12 +805,16 @@ function getCloudApiBaseUrl() {
   return localStorage.getItem("gymCloudApiBaseUrl") || (window.__CLOUD_API_URL__ || "");
 }
 
+const deletingRoutines = new Set();
+const cloudSaveRequests = new Set();
+
 const cloudAdapter = {
   async getState() {
     // 1. Direct Supabase Query (Universal, reliable on iOS, Android, Capacitor, PWA, Web)
     // Note: routine_days and routine_exercises are intentionally omitted because applyCloudState
     // reads routine.data directly from `routines`, and querying routine_exercises hits Postgres statement timeout.
     try {
+      if (!getSupabaseConfig().key) throw new Error("Supabase directo sin configurar.");
       const results = await Promise.allSettled([
         directSupabaseFetch("profiles?select=*"),
         directSupabaseFetch("routines?select=*&order=is_base.desc,created_at.asc"),
@@ -863,14 +854,7 @@ const cloudAdapter = {
 
     // 2. Fallback to proxy endpoint if available
     try {
-      const customUrl = getCloudApiBaseUrl();
-      const baseEndpoint = customUrl
-        ? `${customUrl.replace(/\/+$/, "")}/api/state`
-        : window.__CLOUD_API_URL__
-        ? `${window.__CLOUD_API_URL__}/api/state`
-        : window.location.origin.startsWith("http") && !window.location.origin.includes("localhost")
-        ? `${window.location.origin}/api/state`
-        : null;
+      const baseEndpoint = getAuthApiEndpoint("/api/state");
 
       if (baseEndpoint) {
         const duoCore = typeof getDuoCoreApi === "function" ? getDuoCoreApi() : null;
@@ -913,6 +897,7 @@ const cloudAdapter = {
   async saveState(payload) {
     // 1. Direct Supabase Upsert
     try {
+      if (!getSupabaseConfig().key) throw new Error("Supabase directo sin configurar.");
       const results = [];
       const headers = { Prefer: "resolution=merge-duplicates,return=minimal" };
 
@@ -995,27 +980,20 @@ const cloudAdapter = {
       const rejected = settled.filter((s) => s.status === "rejected");
       if (rejected.length > 0) {
         console.warn("Some direct Supabase upserts rejected:", rejected.map(r => r.reason?.message));
-        return false;
+      } else {
+        const nutritionRejected = nutritionSettled.filter((s) => s.status === "rejected");
+        if (nutritionRejected.length > 0) {
+          console.warn("Nutrition Supabase upsert warning:", nutritionRejected.map(r => r.reason?.message));
+        }
+        return true;
       }
-      const nutritionRejected = nutritionSettled.filter((s) => s.status === "rejected");
-      if (nutritionRejected.length > 0) {
-        console.warn("Nutrition Supabase upsert warning:", nutritionRejected.map(r => r.reason?.message));
-      }
-      return true;
     } catch (e) {
       console.warn("Direct Supabase saveState error:", e);
     }
 
     // 2. Fallback to proxy endpoint if direct failed
     try {
-      const customUrl = getCloudApiBaseUrl();
-      const endpoint = customUrl
-        ? `${customUrl.replace(/\/+$/, "")}/api/state`
-        : window.__CLOUD_API_URL__
-        ? `${window.__CLOUD_API_URL__}/api/state`
-        : window.location.origin.startsWith("http") && !window.location.origin.includes("localhost")
-        ? `${window.location.origin}/api/state`
-        : null;
+      const endpoint = getAuthApiEndpoint("/api/state");
 
       if (endpoint) {
         const duoCore = typeof getDuoCoreApi === "function" ? getDuoCoreApi() : null;
@@ -1083,6 +1061,7 @@ function buildCloudPayload() {
 
   // Only upsert self-owned routines so Direct Supabase never attempts writes on read-only partner routines (42501)
   const ownRoutinesList = (routinesList || []).filter((routine) => {
+    if (typeof deletingRoutines !== "undefined" && deletingRoutines.has(routine.id)) return false;
     const ownerId = routine?.user_id || routine?.userId;
     if (authedUid && ownerId && String(ownerId) !== authedUid) {
       return false;
@@ -1092,14 +1071,15 @@ function buildCloudPayload() {
 
   const routines = ownRoutinesList.map((routine) => ({
     id: routine.id,
-    user_id: routine.userId || routine.user_id || getCloudUserId(),
+    user_id: authedUid || routine.userId || routine.user_id || getCloudUserId(),
     name: routine.name,
     is_base: !!routine.isBase,
     is_active: routine.id === activeRoutineId,
-    source: routine.isBase ? "base" : "ai",
+    source: routine.isBase ? "base" : (routine.source || "ai"),
+    data: routine.data || DEFAULT_ROUTINE,
   }));
 
-  const routineTables = ownRoutinesList.flatMap((routine) => {
+  const routineTables = authedUid ? [] : ownRoutinesList.flatMap((routine) => {
     const { days, exercises } = buildRoutineTablesFromData(routine.id, routine.data || DEFAULT_ROUTINE);
     return [
       ...days,
@@ -1110,17 +1090,28 @@ function buildCloudPayload() {
   const routine_days = routineTables.filter((row) => Object.prototype.hasOwnProperty.call(row, "day_index"));
   const routine_exercises = routineTables.filter((row) => Object.prototype.hasOwnProperty.call(row, "routine_day_id"));
 
+  const legacyRoutineHistory = typeof isLegacyCompatibilityMode === "function" && isLegacyCompatibilityMode();
   const training_history = Object.entries(trainingHistory || {}).map(([date_key, entry]) => ({
     user_id: getCloudUserId(),
     date_key,
-    routine_id: activeRoutineId || null,
+    routine_id: entry?.routineId || activeRoutineId || null,
     facu_trained: !!entry?.facu,
     alma_trained: !!entry?.alma,
     deleted: !!entry?.deleted,
     water: entry?.water || null,
     weights: entry?.weights || null,
     completed_sets: entry?.completed_sets || null,
+    ...(entry?.exerciseSnapshots?.facu || ((!authedUid || legacyRoutineHistory) && entry?.exerciseSnapshots?.alma) ? {
+      exercise_snapshots: authedUid && !legacyRoutineHistory
+        ? { facu: entry.exerciseSnapshots.facu }
+        : entry.exerciseSnapshots,
+    } : {}),
   }));
+
+  // PostgREST bulk upserts require the same columns on every row.
+  if (training_history.some((row) => row.exercise_snapshots)) {
+    for (const row of training_history) row.exercise_snapshots ||= {};
+  }
 
   const facu = gamification.facu || {};
   const alma = gamification.alma || {};
@@ -1238,6 +1229,9 @@ function loadActiveRoutineStateFromHistory(triggerTimers = false) {
         
         if (typeof cloudSets[key] === "object" && cloudSets[key] !== null) {
           ["facu", "alma"].forEach((u) => {
+            const snapshot = todayRecord.exerciseSnapshots?.[u]?.[key];
+            if (snapshot && (snapshot.routineId !== activeRoutineId ||
+              !RoutineBuilder.matchesSnapshot(snapshot, routineExerciseForSet(routineData, key)))) return;
             const localUpdateKey = `${key}-${u}`;
             if (Date.now() - (lastLocalUpdates[localUpdateKey] || 0) < 6000) {
               return; // Skip syncing this set from cloud
@@ -1260,7 +1254,7 @@ function loadActiveRoutineStateFromHistory(triggerTimers = false) {
                     const exercise = dayData.exercises[exIdx];
                     if (exercise) {
                       const exerciseName = exercise.name;
-                      const restTime = parseRestTime(exercise.notes || "");
+                      const restTime = getExerciseRestSeconds(exercise);
                       showTimer(u, exerciseName, restTime);
                     }
                   }
@@ -1303,6 +1297,9 @@ function loadActiveRoutineStateFromHistory(triggerTimers = false) {
         
         if (typeof cloudWeights[key] === "object" && cloudWeights[key] !== null) {
           ["facu", "alma"].forEach((u) => {
+            const snapshot = todayRecord.exerciseSnapshots?.[u]?.[key];
+            if (snapshot && (snapshot.routineId !== activeRoutineId ||
+              !RoutineBuilder.matchesSnapshot(snapshot, routineExerciseForSet(routineData, key)))) return;
             const localUpdateKey = `${key}-${u}-weight`;
             if (Date.now() - (lastLocalUpdates[localUpdateKey] || 0) < 6000) {
               return; // Skip syncing this weight from cloud
@@ -1347,6 +1344,9 @@ function loadActiveRoutineStateFromHistory(triggerTimers = false) {
         
         if (typeof cloudReps[key] === "object" && cloudReps[key] !== null) {
           ["facu", "alma"].forEach((u) => {
+            const snapshot = todayRecord.exerciseSnapshots?.[u]?.[key];
+            if (snapshot && (snapshot.routineId !== activeRoutineId ||
+              !RoutineBuilder.matchesSnapshot(snapshot, routineExerciseForSet(routineData, key)))) return;
             const localUpdateKey = `${key}-${u}-reps`;
             if (Date.now() - (lastLocalUpdates[localUpdateKey] || 0) < 6000) {
               return; // Skip syncing this rep from cloud
@@ -1636,24 +1636,56 @@ function applyCloudState(state, triggerTimers = false) {
     }
   }
 
-  if (Array.isArray(state.routines) && state.routines.length) {
-    routinesList = state.routines.map((routine) => ({
+  const visibleRoutines = Array.isArray(state.routines) ? state.routines.filter((routine) => !routine.deleted_at) : [];
+  if (visibleRoutines.length) {
+    const previousOwnBase = routinesList.find((routine) => routine.isBase && (!authedUid || !routine.userId || String(routine.userId) === authedUid));
+    const tombstones = new Set(state.routines.filter((routine) => routine.deleted_at).map((routine) => routine.id));
+    const pending = routinesList.filter((routine) => routine.pendingRevision && !tombstones.has(routine.id)
+      && (!authedUid || String(routine.userId) === authedUid));
+    const dirtyIds = new Set(pending.map((routine) => routine.id));
+    routinesList = [...pending, ...visibleRoutines.filter((routine) => !dirtyIds.has(routine.id)).map((routine) => ({
       id: routine.id,
       userId: routine.user_id || null,
       name: routine.name,
       isBase: !!routine.is_base,
+      source: routine.source,
       data: routine.data || DEFAULT_ROUTINE,
-    }));
-    localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
+    }))];
     const selfRoutines = authedUid
-      ? state.routines.filter((r) => !r.user_id || String(r.user_id) === authedUid)
-      : state.routines;
-    const active = selfRoutines.find((r) => r.is_active) || selfRoutines[0];
+      ? visibleRoutines.filter((r) => !r.user_id || String(r.user_id) === authedUid)
+      : visibleRoutines;
+    if (!selfRoutines.length && previousOwnBase && !tombstones.has(previousOwnBase.id) && !dirtyIds.has(previousOwnBase.id)) {
+      routinesList.unshift(previousOwnBase);
+      selfRoutines.push(previousOwnBase);
+    }
+    localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
+    const currentPending = pending.find((routine) => routine.id === activeRoutineId);
+    const active = currentPending || selfRoutines.find((routine) => routine.is_active) || selfRoutines[0] || pending[0];
     if (active) {
+      const activeChanged = activeRoutineId !== active.id;
       activeRoutineId = active.id;
       localStorage.setItem("gymActiveRoutineId", activeRoutineId);
-      routineData = active.data || DEFAULT_ROUTINE;
+      routineData = routinesList.find((routine) => routine.id === active.id)?.data || DEFAULT_ROUTINE;
+      if (activeChanged && typeof loadActiveRoutineState === "function") loadActiveRoutineState();
     }
+  } else if (Array.isArray(state.routines) && state.routines.some((routine) => routine.deleted_at)) {
+    const removed = new Set(state.routines.filter((routine) => routine.deleted_at).map((routine) => routine.id));
+    routinesList = routinesList.filter((routine) => !removed.has(routine.id));
+    if (removed.has(activeRoutineId)) {
+      const ownRoutine = routinesList.find((routine) => !authedUid || !routine.userId || String(routine.userId) === authedUid);
+      if (ownRoutine) {
+        activeRoutineId = ownRoutine.id;
+        routineData = ownRoutine.data;
+        localStorage.setItem("gymActiveRoutineId", activeRoutineId);
+        loadActiveRoutineState();
+      } else {
+        localStorage.removeItem("gymRoutinesList");
+        localStorage.removeItem("gymActiveRoutineId");
+        initializeRoutines();
+        loadActiveRoutineState();
+      }
+    }
+    localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
   }
 
   if (Array.isArray(state.training_history) && state.training_history.length) {
@@ -1796,6 +1828,17 @@ function applyCloudState(state, triggerTimers = false) {
           });
         }
       }
+      const entry = merged[row.date_key];
+      if (!partnerSpecific && row.routine_id) entry.routineId = row.routine_id;
+      if (row.exercise_snapshots && typeof row.exercise_snapshots === "object") {
+        entry.exerciseSnapshots ||= {};
+        if (partnerSpecific) {
+          const snapshots = row.exercise_snapshots[swapFromSelfKey ? "facu" : "alma"];
+          if (snapshots) entry.exerciseSnapshots.alma = snapshots;
+        } else {
+          Object.assign(entry.exerciseSnapshots, row.exercise_snapshots);
+        }
+      }
     });
 
     trainingHistory = merged;
@@ -1915,8 +1958,9 @@ function applyCloudState(state, triggerTimers = false) {
 }
 
 async function syncFromCloud() {
+  const started = Date.now();
   const state = await cloudAdapter.getState();
-  if (!state || state.error) return false;
+  if (!state || state.error || lastLocalChangeTime > started) return false;
   return applyCloudState(state);
 }
 
@@ -2135,11 +2179,27 @@ async function saveToCloud() {
   if (typeof saveNutritionStateLocal === "function") {
     saveNutritionStateLocal();
   }
-  const ok = await cloudAdapter.saveState(buildCloudPayload());
-  if (!ok) {
-    console.warn("Cloud save failed");
+  const pending = new Map(routinesList.map((routine) => [routine.id, routine.pendingRevision]));
+  const requests = cloudAdapter.saveState(buildCloudPayload());
+  cloudSaveRequests.add(requests);
+  try {
+    const ok = await requests;
+    if (!ok) {
+      console.warn("Cloud save failed");
+      return;
+    }
+    let changed = false;
+    for (const routine of routinesList) {
+      if (routine.pendingRevision && routine.pendingRevision === pending.get(routine.id) && !deletingRoutines.has(routine.id)) {
+        delete routine.pendingRevision;
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
+  } finally {
+    cloudSaveRequests.delete(requests);
+    isSyncing = cloudSaveRequests.size > 0;
   }
-  isSyncing = false;
 }
 
 async function seedCloudIfEmpty() {
@@ -3778,8 +3838,9 @@ function parseRestTime(notes) {
 }
 
 // --- HELPER: Parse reps from string (e.g., "8-10" -> 9, "12" -> 12) ---
-function parseReps(repsStr) {
-  if (!repsStr) return 10;
+function parseReps(repsValue) {
+  if (!repsValue) return 10;
+  const repsStr = String(repsValue);
   const match = repsStr.match(/(\d+)\s*-\s*(\d+)/);
   if (match) {
     return Math.round((parseInt(match[1]) + parseInt(match[2])) / 2);
@@ -6041,59 +6102,40 @@ if (Object.keys(trainingHistory).length === 0) {
 }
 
 // --- SMART AUTOFILL HELPER ---
-function getLastWeight(exerciseName, user, dayIndex) {
-  // Scans trainingHistory backwards to find the last weight for this exercise
-  const dates = Object.keys(trainingHistory).sort(
-    (a, b) => new Date(b) - new Date(a),
-  ); // Newest first
+function routineExerciseForSet(days, key) {
+  const [day, exercise] = String(key).split("-");
+  return days[day]?.exercises?.[exercise];
+}
 
-  // We need to iterate over days to find matching exercise name.
-  // This is expensive if history is huge, but it's local string comparisons.
-  // We don't have a direct map of "Exercise Name" -> "Last Weight".
-  // So we have to infer from the structure.
+function snapshotWorkoutSet(entry, key, slot) {
+  const exercise = routineExerciseForSet(routineData, key);
+  if (!exercise) return;
+  entry.routineId ||= activeRoutineId;
+  entry.exerciseSnapshots ||= {};
+  (entry.exerciseSnapshots[slot] ||= {})[key] = {
+    exerciseId: exercise.exerciseId ?? null,
+    exerciseName: exercise.exerciseName || exercise.name,
+    routineId: activeRoutineId,
+  };
+}
 
-  // Strategy:
-  // 1. We know the current dayIndex (e.g. 0 for Monday).
-  // 2. We know the exerciseName.
-  // 3. We iterate history.
-  //    If history[date] exists...
-  //    We need to know which setKey corresponds to exerciseName?
-  //    We can't rely on index if user changes routine.
-  //    BUT, `setWeights` is saved by setKey "day-ex-set".
-  //    Wait, `trainingHistory` stores `weights` object which matches `setWeights` structure.
-
-  //    If we assume the routine structure (order of exercises) hasn't changed dramatically:
-  //    We can look for keys starting with `${dayIndex}-`.
-  //    But we need to match the specific exercise index.
-  //    We don't know the exercise index for `exerciseName` unless we scan `routineData`?
-  //    Yes, we can find the index of `exerciseName` in `routineData[dayIndex]`.
-
-  // Find exIndex
-  const dayRoutine = routineData[dayIndex];
-  if (!dayRoutine) return "";
-
-  const exIndex = dayRoutine.exercises.findIndex(
-    (e) => e.name === exerciseName,
-  );
-  if (exIndex === -1) return "";
-
+function findHistoricalPrescription(field, exerciseName, user, dayIndex) {
+  const day = routineData[dayIndex];
+  const index = day?.exercises.findIndex(({ name }) => name === exerciseName) ?? -1;
+  if (index < 0) return "";
+  const exercise = day.exercises[index];
+  const dates = Object.keys(trainingHistory).sort((a, b) => b.localeCompare(a));
   for (const date of dates) {
-    const dayData = trainingHistory[date];
-    if (dayData && dayData.weights) {
-      // Look for any set of this exercise (0, 1, 2, 3...)
-      // We want the MAX weight or the LAST set weight? Usually "working set" weight.
-      // Let's take the first non-empty value we find (newest set).
-
-      // Check sets 0 to 5
-      for (let s = 0; s < 6; s++) {
-        const key = `${dayIndex}-${exIndex}-${s}`;
-        if (dayData.weights[key] && dayData.weights[key][user]) {
-          return dayData.weights[key][user];
-        }
-      }
+    const record = trainingHistory[date];
+    for (const key of RoutineBuilder.historyKeys(record, field, user, exercise, dayIndex, index)) {
+      if (record[field]?.[key]?.[user]) return record[field][key][user];
     }
   }
   return "";
+}
+
+function getLastWeight(exerciseName, user, dayIndex) {
+  return findHistoricalPrescription("weights", exerciseName, user, dayIndex);
 }
 
 function init() {
@@ -6505,6 +6547,11 @@ window.toggleExerciseComplete = function(tabIdx, exerciseIdx, numSets, isComplet
   if (!trainingHistory[today]) {
     trainingHistory[today] = { alma: false, facu: false, weights: {}, completed_sets: {} };
   }
+  for (let set = 0; set < numSets; set++) {
+    const key = tabIdx + "-" + exerciseIdx + "-" + set;
+    if (showFacu) snapshotWorkoutSet(trainingHistory[today], key, "facu");
+    if (showAlma) snapshotWorkoutSet(trainingHistory[today], key, "alma");
+  }
   trainingHistory[today].completed_sets = completedSets;
   if (typeof debouncedSaveToCloud === 'function') debouncedSaveToCloud(1000);
   
@@ -6520,7 +6567,7 @@ function renderContent(skipAnimations = false) {
   if (activeTab >= routineData.length) {
     activeTab = 0;
   }
-  const dayData = routineData[activeTab];
+  const dayData = routineData[activeTab] || { title: "Rutina sin días", exercises: [] };
 
   // Determine active color theme
   const dayColors = ["emerald", "blue", "violet", "cyan", "rose"];
@@ -6632,7 +6679,7 @@ function renderContent(skipAnimations = false) {
 
   dayData.exercises.forEach((exercise, idx) => {
     const numSets = parseInt(exercise.sets) || 3;
-    const restTime = parseRestTime(exercise.notes || "");
+    const restTime = getExerciseRestSeconds(exercise);
 
     // Count completed sets for this exercise (Total checks / Total required)
     let exerciseCompletedChecks = 0;
@@ -6684,8 +6731,9 @@ function renderContent(skipAnimations = false) {
         if (last) repsAlma = last;
       }
       
-      const targetRepsPlaceholder = exercise.reps ? exercise.reps.replace(/[^0-9-]/g, '').split('-')[0] || "10" : "10";
+      const targetRepsPlaceholder = exercise.reps ? String(exercise.reps).replace(/[^0-9-]/g, '').split('-')[0] || "10" : "10";
 
+      const targetWeightPlaceholder = escapeHTML(exercise.targetWeight ?? "0");
       setRowsHTML += `
       <div class="flex relative group">
           <!-- Timeline Vertical Line -->
@@ -6716,7 +6764,7 @@ function renderContent(skipAnimations = false) {
                       
                       <!-- Weight Input -->
                       <div class="flex items-center">
-                          <input type="number" value="${escapeHTML(weightFacu)}" placeholder="0" data-set-key="${setKey}" data-user="facu"
+                          <input type="number" value="${escapeHTML(weightFacu)}" placeholder="${targetWeightPlaceholder}" data-set-key="${setKey}" data-user="facu"
                               class="weight-input w-14 bg-transparent appearance-none border-none shadow-none font-bold text-white text-lg text-center outline-none p-0 placeholder:text-slate-700 m-0" onclick="event.stopPropagation()">
                           <span class="text-slate-500 text-sm font-medium">kg</span>
                       </div>
@@ -6744,7 +6792,7 @@ function renderContent(skipAnimations = false) {
                       
                       <!-- Weight Input -->
                       <div class="flex items-center">
-                          <input type="number" value="${escapeHTML(weightAlma)}" placeholder="0" data-set-key="${setKey}" data-user="alma"
+                          <input type="number" value="${escapeHTML(weightAlma)}" placeholder="${targetWeightPlaceholder}" data-set-key="${setKey}" data-user="alma"
                               class="weight-input w-14 bg-transparent appearance-none border-none shadow-none font-bold text-white text-lg text-center outline-none p-0 placeholder:text-slate-700 m-0" onclick="event.stopPropagation()">
                           <span class="text-slate-500 text-sm font-medium">kg</span>
                       </div>
@@ -6774,9 +6822,9 @@ function renderContent(skipAnimations = false) {
         <!-- Header -->
         <div class="px-4 py-4 flex items-center gap-4">
             <!-- Thumbnail (Image) -->
-            <div class="w-20 h-20 bg-black rounded-xl flex items-center justify-center shrink-0 overflow-hidden relative cursor-pointer border border-slate-800" data-img="${safeExerciseImg}" data-title="${safeExerciseName}" onclick="event.stopPropagation(); openImageModal(this.dataset.img, this.dataset.title)">
+            ${safeExerciseImg ? `<div class="w-20 h-20 bg-black rounded-xl flex items-center justify-center shrink-0 overflow-hidden relative cursor-pointer border border-slate-800" data-img="${safeExerciseImg}" data-title="${safeExerciseName}" onclick="event.stopPropagation(); openImageModal(this.dataset.img, this.dataset.title)">
                 <img src="${safeExerciseImg}" alt="${safeExerciseName}" class="w-full h-full object-cover grayscale opacity-80 transition-opacity duration-300 hover:opacity-100" onerror="this.onerror=null; this.src='./assets/exercises/squat.jpg';" />
-            </div>
+            </div>` : `<span class="routine-exercise-thumb" aria-hidden="true">${escapeHTML(exercise.name.slice(0, 2).toUpperCase())}</span>`}
             
             <!-- Title & Info -->
             <div class="flex-1 flex flex-col justify-center min-w-0">
@@ -6803,7 +6851,7 @@ function renderContent(skipAnimations = false) {
         <!-- Quick Actions (Pills) -->
         <div class="px-4 py-1 flex items-center gap-2 mb-5 overflow-x-auto no-scrollbar scroll-smooth">
             <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-[13px] text-white whitespace-nowrap">
-                <i data-lucide="timer" class="w-3.5 h-3.5 text-slate-400"></i> ${restTime >= 60 ? Math.floor(restTime/60) + ':00' : restTime + 's'}
+                <i data-lucide="timer" class="w-3.5 h-3.5 text-slate-400"></i> ${restTime >= 60 ? Math.floor(restTime / 60) + ":" + String(restTime % 60).padStart(2, "0") : restTime + "s"}
             </div>
             ${exercise.notes ? `
             <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-900 border border-slate-800 text-[13px] text-white whitespace-nowrap">
@@ -6956,6 +7004,7 @@ function renderContent(skipAnimations = false) {
       if (!trainingHistory[today]) {
         trainingHistory[today] = { alma: false, facu: false, weights: {}, reps: {}, completed_sets: {} };
       }
+      snapshotWorkoutSet(trainingHistory[today], setKey, user);
       trainingHistory[today].completed_sets = completedSets;
       trainingHistory[today].weights = {
         ...trainingHistory[today].weights,
@@ -7000,6 +7049,7 @@ function renderContent(skipAnimations = false) {
         ...(trainingHistory[today].reps || {}),
         ...setReps,
       };
+      snapshotWorkoutSet(trainingHistory[today], setKey, user);
       trainingHistory[today].completed_sets = completedSets;
 
       debouncedSaveToCloud(1500);
@@ -7047,6 +7097,7 @@ function renderContent(skipAnimations = false) {
         ...(trainingHistory[today].reps || {}),
         ...setReps,
       };
+      snapshotWorkoutSet(trainingHistory[today], setKey, user);
       trainingHistory[today].completed_sets = completedSets;
 
       debouncedSaveToCloud(1500);
@@ -7969,22 +8020,15 @@ function showExerciseHistory(exerciseName) {
       }
     }
 
-    // Scan history database
-    Object.keys(trainingHistory).forEach((date) => {
-      const dayRecord = trainingHistory[date];
-      if (!dayRecord || !dayRecord.weights) return;
-      for (let s = 0; s < setsCount; s++) {
-        const key = `${targetTab}-${targetExIdx}-${s}`;
-        const w = dayRecord.weights[key];
-        if (w) {
-          if (w.facu) {
-            const oneRM = Math.round(parseFloat(w.facu) * (1 + repsVal / 30));
-            if (oneRM > facuAllTimePR) facuAllTimePR = oneRM;
-          }
-          if (w.alma) {
-            const oneRM = Math.round(parseFloat(w.alma) * (1 + repsVal / 30));
-            if (oneRM > almaAllTimePR) almaAllTimePR = oneRM;
-          }
+    // Scan historical series using the identity recorded for each session.
+    Object.values(trainingHistory).forEach((record) => {
+      for (const slot of ["facu", "alma"]) {
+        for (const key of RoutineBuilder.historyKeys(record, "weights", slot, exerciseObj, targetTab, targetExIdx)) {
+          const weight = parseFloat(record.weights[key]?.[slot]);
+          if (!weight) continue;
+          const oneRM = Math.round(weight * (1 + repsVal / 30));
+          if (slot === "facu") facuAllTimePR = Math.max(facuAllTimePR, oneRM);
+          else almaAllTimePR = Math.max(almaAllTimePR, oneRM);
         }
       }
     });
@@ -8043,21 +8087,18 @@ function showExerciseHistory(exerciseName) {
       let facuMax1RM = 0;
       let almaMax1RM = 0;
 
-      for (let s = 0; s < setsCount; s++) {
-        const key = `${targetTab}-${targetExIdx}-${s}`;
-        const w = dayRecord.weights[key];
-        if (w) {
-          if (w.facu) {
-            facuWeights.push(w.facu);
-            hasData = true;
-            const oneRM = Math.round(parseFloat(w.facu) * (1 + repsVal / 30));
-            if (oneRM > facuMax1RM) facuMax1RM = oneRM;
-          }
-          if (w.alma) {
-            almaWeights.push(w.alma);
-            hasData = true;
-            const oneRM = Math.round(parseFloat(w.alma) * (1 + repsVal / 30));
-            if (oneRM > almaMax1RM) almaMax1RM = oneRM;
+      for (const slot of ["facu", "alma"]) {
+        for (const key of RoutineBuilder.historyKeys(dayRecord, "weights", slot, exerciseObj, targetTab, targetExIdx)) {
+          const weight = dayRecord.weights[key]?.[slot];
+          if (!weight) continue;
+          hasData = true;
+          const oneRM = Math.round(parseFloat(weight) * (1 + repsVal / 30));
+          if (slot === "facu") {
+            facuWeights.push(weight);
+            facuMax1RM = Math.max(facuMax1RM, oneRM);
+          } else {
+            almaWeights.push(weight);
+            almaMax1RM = Math.max(almaMax1RM, oneRM);
           }
         }
       }
@@ -8471,21 +8512,6 @@ onReady(() => {
   init();
 });
 
-// --- FIX V6: CORRECT STREAK (SAFE MODE) ---
-setTimeout(() => {
-  try {
-    console.log("🛡️ Running Fix V6...");
-    const interval = setInterval(() => {
-      attemptFix();
-    }, 2000); // Check every 2 seconds
-
-    // Stop checking after 8 seconds
-    setTimeout(() => clearInterval(interval), 8000);
-  } catch (e) {
-    console.error("Fix v6 error:", e);
-  }
-}, 1500);
-
 // --- REAL WEATHER IMPLEMENTATION ---
 
 function initWeather() {
@@ -8610,141 +8636,609 @@ function closeRoutinesManagerModal() {
   }
 }
 
+function routineOwnerId() {
+  return getStoredAuthSession()?.user?.id || getCloudUserId();
+}
+
+function canViewPartnerRoutine(routine) {
+  return duoState?.training_mode === "duo" && Boolean(duoState.partner?.id) &&
+    String(routine.userId || routine.user_id) === String(duoState.partner.id);
+}
+
+function routineElement(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text != null) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function routineButton(text, action, className) {
+  const button = routineElement("button", text, className);
+  button.type = "button";
+  button.addEventListener("click", action);
+  return button;
+}
+
 function renderRoutinesList() {
   const container = document.getElementById("routines-list-container");
   if (!container) return;
-  
-  container.innerHTML = "";
-  const normalizedRoutines = Array.isArray(routinesList)
-    ? routinesList.filter(r => r && r.id && r.data)
-    : [];
+  container.replaceChildren();
+  for (const routine of routinesList) {
+    const own = RoutineBuilder.ownsRoutine(routine, routineOwnerId());
+    if (!own && !canViewPartnerRoutine(routine)) continue;
+    const card = routineElement("article", null, "routine-card");
+    const actions = routineElement("div", null, "routine-actions");
+    card.append(routineElement("h3", routine.name));
+    if (!own) {
+      card.append(routineElement("small", "Rutina de tu pareja · Solo lectura"));
+      actions.append(routineButton("Ver rutina", () => openRoutineBuilder(routine.id)));
+    } else {
+      if (routine.id === activeRoutineId) card.append(routineElement("small", "Activa"));
+      else actions.append(routineButton("Activar", () => selectActiveRoutine(routine.id)));
+      actions.append(routineButton(routine.isBase ? "Ver rutina" : "Editar", () => openRoutineBuilder(routine.id)));
+      actions.append(routineButton("Duplicar", () => openRoutineBuilder(routine.id, true)));
+      if (!routine.isBase) actions.append(routineButton("Eliminar", () => deleteRoutine(routine.id), "routine-danger"));
+    }
+    card.append(actions);
+    container.append(card);
+  }
+  if (!container.childElementCount) container.append(routineElement("p", "No hay rutinas guardadas."));
+}
 
-  if (!normalizedRoutines.length) {
-    container.innerHTML = `
-      <div class="p-4 rounded-xl border border-slate-700 bg-slate-900 text-slate-400 text-sm">
-        No hay rutinas guardadas.
-      </div>
-    `;
-    return;
+let routineWorkbench = null;
+
+function routineDialog() {
+  return document.getElementById("routine-workbench");
+}
+
+function routineStatus(message = "") {
+  const status = document.getElementById("routine-workbench-status");
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function showRoutineWorkbench(panel) {
+  closeRoutinesManagerModal();
+  const dialog = routineDialog();
+  routineWorkbench = { ...panel, custom: [], owner: routineOwnerId() };
+  dialog.onclose = () => {
+    if (!dialog.open) routineWorkbench = null;
+  };
+  renderRoutineWorkbench();
+  if (!dialog.open) dialog.showModal();
+}
+
+function openRoutineBuilder(id, duplicate = false) {
+  const existing = id ? routinesList.find((routine) => routine.id === id) : null;
+  if (id && !existing) return;
+  const own = !existing || RoutineBuilder.ownsRoutine(existing, routineOwnerId());
+  if (!own && (duplicate || !canViewPartnerRoutine(existing))) return;
+  const readOnly = !own || Boolean(existing?.isBase && !duplicate);
+  const draft = duplicate
+    ? RoutineBuilder.copyRoutine(existing)
+    : existing
+      ? JSON.parse(JSON.stringify(existing))
+      : { name: "", source: "manual", data: [RoutineBuilder.createDay("Día 1")] };
+  const origins = existing && !duplicate ? RoutineBuilder.capturePositions(draft.data) : null;
+  showRoutineWorkbench({ view: "editor", draft, readOnly, partner: !own, origins, day: 0 });
+}
+
+function openExerciseLibrary() {
+  showRoutineWorkbench({ view: "catalog" });
+  loadCustomExercises(routineWorkbench);
+}
+
+function openRoutineTemplates() {
+  showRoutineWorkbench({ view: "templates", template: CatalogCore.getRoutineTemplates()[0] });
+}
+
+function routineField(label, control) {
+  const wrapper = routineElement("label", null, "routine-field");
+  wrapper.append(routineElement("span", label), control);
+  return wrapper;
+}
+
+function routineText(value, limit, onInput) {
+  const input = routineElement("input");
+  input.type = "text";
+  input.maxLength = limit;
+  input.value = value ?? "";
+  if (onInput) input.addEventListener("input", () => onInput(input.value));
+  return input;
+}
+
+function routineSelect(label, options, value, onChange) {
+  const select = routineElement("select");
+  for (const [code, name] of options) {
+    const option = routineElement("option", name);
+    option.value = code;
+    select.append(option);
+  }
+  select.value = value;
+  if (onChange) select.addEventListener("change", () => onChange(select.value));
+  return routineField(label, select);
+}
+
+function routineCodeLabel(code) {
+  return ({
+    pierna_gluteo: "Piernas y glúteos",
+    hombros_trapecios: "Hombros y trapecios",
+    biceps_antebrazo: "Bíceps y antebrazos",
+    triceps: "Tríceps",
+    maquina: "Máquina",
+    peso_corporal: "Peso corporal",
+    traccion: "Tracción",
+  })[code] || String(code ?? "").replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function routineOptions(codes) {
+  return codes.map((code) => [code, routineCodeLabel(code)]);
+}
+
+function renderRoutineWorkbench() {
+  const panel = routineWorkbench;
+  if (!panel) return;
+  const body = document.getElementById("routine-workbench-body");
+  const titles = { editor: panel.readOnly ? panel.draft.name : "Constructor de rutinas", catalog: "Biblioteca de ejercicios", templates: "Plantillas de rutinas", custom: "Ejercicio personalizado" };
+  document.getElementById("routine-workbench-title").textContent = titles[panel.view];
+  routineStatus(panel.message);
+  body.replaceChildren();
+  if (panel.view === "editor") renderRoutineEditor(panel, body);
+  if (panel.view === "templates") renderRoutineTemplates(panel, body);
+  if (panel.view === "catalog") renderExerciseCatalog(panel, body);
+  if (panel.view === "custom") renderCustomExerciseForm(panel, body);
+}
+
+function renderRoutineTemplates(panel, body) {
+  const templates = CatalogCore.getRoutineTemplates();
+  body.append(routineSelect("Plantilla", templates.map(({ id, name }) => [id, name]), panel.template.id, (id) => {
+    panel.template = templates.find((template) => template.id === id);
+    renderRoutineWorkbench();
+  }));
+  const preview = RoutineBuilder.fromTemplate(panel.template);
+  for (const day of preview.data) {
+    const card = routineElement("section", null, "routine-card");
+    const list = routineElement("ol");
+    for (const exercise of day.exercises) {
+      list.append(routineElement("li", exercise.exerciseName + " · " + exercise.sets + " × " + exercise.reps));
+    }
+    card.append(routineElement("h3", day.day), list);
+    body.append(card);
+  }
+  body.append(routineButton("Usar plantilla", () => {
+    panel.draft = preview;
+    panel.day = 0;
+    panel.activateOnSave = true;
+    panel.view = "editor";
+    renderRoutineWorkbench();
+  }, "routine-primary"));
+}
+
+function renderRoutineEditor(panel, body) {
+  const { draft, readOnly } = panel;
+  const days = draft.data;
+  const day = days[panel.day];
+  if (!readOnly) {
+    const name = routineText(draft.name, 100, (value) => { draft.name = value; });
+    body.append(routineField("Nombre de la rutina", name));
+  } else {
+    body.append(routineElement("small", "Solo lectura"));
   }
 
-  const sortedRoutines = [...normalizedRoutines].sort((a, b) => {
-    if (a.isBase && !b.isBase) return -1;
-    if (!a.isBase && b.isBase) return 1;
-    return 0;
-  });
-  
-  sortedRoutines.forEach((routine) => {
-    const isActive = routine.id === activeRoutineId;
-    const isBase = !!routine.isBase;
-    
-    const card = document.createElement("div");
-    card.className = `p-4 rounded-xl border transition-all flex items-center justify-between gap-3 ${
-      isActive 
-        ? "bg-slate-800/80 border-cyan-500/50 shadow-md ring-1 ring-cyan-500/20" 
-        : "bg-slate-900 border-slate-700 hover:bg-slate-800/40"
-    }`;
-    
-    // Left: Active state radio & Name
-    const leftSec = document.createElement("div");
-    leftSec.className = "flex items-center gap-3 cursor-pointer flex-1 min-w-0";
-    leftSec.onclick = () => selectActiveRoutine(routine.id);
-    
-    const radio = document.createElement("div");
-    radio.className = `w-5 h-5 rounded-full flex items-center justify-center border flex-shrink-0 transition-all ${
-      isActive 
-        ? "border-cyan-500 bg-cyan-950 text-cyan-400" 
-        : "border-slate-500 bg-slate-950"
-    }`;
-    if (isActive) {
-      radio.innerHTML = '<div class="w-2.5 h-2.5 rounded-full bg-cyan-500"></div>';
-    }
-    
-    const nameSpan = document.createElement("span");
-    nameSpan.className = `font-semibold truncate text-sm ${isActive ? "text-white" : "text-slate-300"}`;
-    nameSpan.textContent = routine.name;
+  const validInputs = () => Array.from(body.querySelectorAll("input, textarea")).every((input) => input.reportValidity());
+  if (days.length) {
+    body.append(routineSelect("Día", days.map((entry, index) => [String(index), entry.day]), String(panel.day), (value) => {
+      if (!validInputs()) return;
+      panel.day = Number(value);
+      renderRoutineWorkbench();
+    }));
+  }
 
-    if (isBase) {
-      const baseBadge = document.createElement("span");
-      baseBadge.className = "ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20";
-      baseBadge.textContent = "Base";
-      const nameWrap = document.createElement("div");
-      nameWrap.className = "flex items-center min-w-0";
-      nameWrap.appendChild(nameSpan);
-      nameWrap.appendChild(baseBadge);
-      leftSec.appendChild(radio);
-      leftSec.appendChild(nameWrap);
-    } else {
-      leftSec.appendChild(radio);
-      leftSec.appendChild(nameSpan);
+  if (!readOnly) {
+    const dayActions = routineElement("div", null, "routine-actions");
+    dayActions.append(routineButton("Agregar día", () => {
+      if (!validInputs()) return;
+      days.push(RoutineBuilder.createDay("Día " + (days.length + 1)));
+      panel.day = days.length - 1;
+      renderRoutineWorkbench();
+    }));
+    if (day) {
+      dayActions.append(routineButton("Duplicar día", () => {
+        if (!validInputs()) return;
+        panel.day = RoutineBuilder.duplicateDay(days, panel.day);
+        renderRoutineWorkbench();
+      }));
+      dayActions.append(routineButton("Eliminar día", () => {
+        if (!window.confirm("¿Eliminar este día del borrador?")) return;
+        days.splice(panel.day, 1);
+        panel.day = Math.max(0, panel.day - 1);
+        renderRoutineWorkbench();
+      }, "routine-danger"));
     }
-    
-    // Right: Action buttons (Rename, Delete)
-    const rightSec = document.createElement("div");
-    rightSec.className = "flex items-center gap-2 flex-shrink-0";
-    
-    // Rename button
-    const renameBtn = document.createElement("button");
-    renameBtn.className = "p-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-lg transition-all active:scale-90";
-    renameBtn.title = "Renombrar";
-    renameBtn.innerHTML = '<i data-lucide="edit-2" class="w-4 h-4"></i>';
-    renameBtn.onclick = (e) => {
-      e.stopPropagation();
-      renameRoutine(routine.id);
-    };
-    if (isBase) {
-      renameBtn.disabled = true;
-      renameBtn.classList.add("opacity-30", "cursor-not-allowed");
-    }
-    
-    // Delete button
-    const deleteBtn = document.createElement("button");
-    deleteBtn.className = `p-2 rounded-lg transition-all active:scale-90 ${
-      isActive || routinesList.length <= 1 || isBase
-        ? "bg-slate-850 text-slate-650 cursor-not-allowed opacity-30"
-        : "bg-slate-800 hover:bg-red-950/40 hover:text-red-400 text-slate-400"
-    }`;
+    body.append(dayActions);
+  }
 
-    if (isBase) {
-      const baseAction = document.createElement("button");
-      baseAction.className = "mb-3 w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold uppercase tracking-wider transition-all active:scale-95";
-      baseAction.textContent = "Volver a Rutina Base";
-      baseAction.onclick = (e) => {
-        e.stopPropagation();
-        selectBaseRoutine();
-        closeRoutinesManagerModal();
-      };
-      card.style.flexDirection = "column";
-      card.style.alignItems = "stretch";
-      card.style.gap = "0.75rem";
-      card.appendChild(baseAction);
+  if (day && readOnly) {
+    body.append(routineElement("h3", day.title));
+    for (const exercise of day.exercises) {
+      if (panel.partner && String(exercise.exerciseId || "").startsWith("custom-")) continue;
+      const card = routineElement("article", null, "routine-card");
+      card.append(routineElement("h3", exercise.exerciseName || exercise.name));
+      card.append(routineElement("small", exercise.sets + " series · " + exercise.reps + " reps"));
+      body.append(card);
     }
-    deleteBtn.title = "Eliminar";
-    deleteBtn.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i>';
-    if (!isActive && routinesList.length > 1 && !isBase) {
-      deleteBtn.onclick = (e) => {
-        e.stopPropagation();
-        deleteRoutine(routine.id);
-      };
-    } else {
-      deleteBtn.disabled = true;
+  }
+
+  if (day && !readOnly) {
+    const dayFields = routineElement("div", null, "routine-fields");
+    dayFields.append(
+      routineField("Nombre del día", routineText(day.day, 100, (value) => { day.day = value; })),
+      routineField("Título", routineText(day.title, 100, (value) => { day.title = value; })),
+    );
+    body.append(dayFields);
+    for (const [index, exercise] of day.exercises.entries()) {
+      body.append(renderRoutineBlock(panel, day, exercise, index, validInputs));
     }
-    
-    rightSec.appendChild(renameBtn);
-    rightSec.appendChild(deleteBtn);
-    
-    card.appendChild(leftSec);
-    card.appendChild(rightSec);
-    
-    container.appendChild(card);
+    body.append(routineButton("Agregar ejercicio", () => {
+      if (validInputs()) openRoutineExercisePicker(panel, null);
+    }));
+  }
+
+  if (!readOnly) {
+    body.append(routineButton(panel.activateOnSave ? "Guardar y activar" : "Guardar rutina", () => {
+      if (validInputs()) saveRoutineDraft(panel);
+    }, "routine-primary"));
+  }
+}
+
+function renderRoutineBlock(panel, day, exercise, index, validInputs) {
+  const card = routineElement("article", null, "routine-card");
+  const name = exercise.exerciseName || exercise.name;
+  card.append(routineElement("h3", name));
+  const fields = routineElement("div", null, "routine-fields");
+  for (const [key, label, fallback, type] of [
+    ["sets", "Series", 3, "number"],
+    ["reps", "Repeticiones", "", "text"],
+    ["restSec", "Descanso (s)", parseRestTime(exercise.notes || ""), "number"],
+    ["targetWeight", "Peso objetivo (kg)", "", "number"],
+    ["notes", "Nota técnica", "", "textarea"],
+  ]) {
+    const input = routineElement(type === "textarea" ? "textarea" : "input");
+    if (type !== "textarea") input.type = type;
+    if (type === "number") input.step = key === "targetWeight" ? "any" : "1";
+    if (key === "notes") input.maxLength = 500;
+    if (key === "reps") input.maxLength = 7;
+    input.value = exercise[key] ?? fallback;
+    input.addEventListener("input", () => {
+      const result = RoutineBuilder.changePrescription(exercise, key, input.value);
+      input.setCustomValidity(result.ok ? "" : result.error);
+    });
+    fields.append(routineField(label, input));
+  }
+
+  const actions = routineElement("div", null, "routine-actions");
+  for (const [label, offset, disabled] of [["Subir", -1, index === 0], ["Bajar", 1, index === day.exercises.length - 1]]) {
+    const button = routineButton(label, () => {
+      if (!validInputs()) return;
+      RoutineBuilder.moveExercise(day, index, offset);
+      renderRoutineWorkbench();
+    });
+    button.disabled = disabled;
+    button.setAttribute("aria-label", label + " " + name);
+    actions.append(button);
+  }
+
+  const catalogExercise = CatalogCore.BASE_EXERCISES.find((entry) => entry.id === exercise.exerciseId)
+    || CatalogCore.resolveExerciseByLegacyName(name);
+  const muscle = exercise.muscleGroup || catalogExercise?.muscleGroup;
+  if (muscle) actions.append(routineButton("Reemplazar", () => {
+    if (validInputs()) openRoutineExercisePicker(panel, index, muscle);
+  }));
+  actions.append(routineButton("Quitar", () => {
+    if (!window.confirm("¿Quitar " + name + " de este día?")) return;
+    RoutineBuilder.removeExercise(day, index);
+    renderRoutineWorkbench();
+  }, "routine-danger"));
+  card.append(fields, actions);
+  return card;
+}
+
+function openRoutineExercisePicker(panel, index, muscleGroup = "") {
+  panel.picker = { index, muscleGroup };
+  panel.filters = { muscleGroup };
+  panel.view = "catalog";
+  panel.message = "";
+  renderRoutineWorkbench();
+  loadCustomExercises(panel);
+}
+
+function saveRoutineDraft(panel) {
+  if (panel !== routineWorkbench || panel.readOnly || panel.owner !== routineOwnerId()) return;
+  const draft = panel.draft;
+  const existing = draft.id ? routinesList.find(({ id }) => id === draft.id) : null;
+  if (draft.id && (!RoutineBuilder.canEditRoutine(existing, panel.owner) || deletingRoutines.has(draft.id))) return;
+  const result = RoutineBuilder.validateDraft(draft);
+  if (!result.ok) return routineStatus(result.error);
+  const activate = panel.activateOnSave || existing?.id === activeRoutineId;
+  if (activate && !window.confirm("¿Aplicar los cambios a la rutina activa?")) return;
+
+  const saved = {
+    ...result.value,
+    id: existing?.id || "routine-" + panel.owner + "-" + makeRowId("manual"),
+    userId: panel.owner,
+    isBase: false,
+    source: result.value.source || "manual",
+    pendingRevision: makeRowId("routine-revision"),
+  };
+  if (existing) {
+    preserveRoutineProgress(panel, existing);
+    routinesList = routinesList.map((routine) => routine.id === existing.id ? saved : routine);
+  } else {
+    routinesList.push(saved);
+  }
+  localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
+  lastLocalChangeTime = Date.now();
+  if (activate) selectActiveRoutine(saved.id);
+  else scheduleCloudSync();
+  routineDialog().close();
+  openRoutinesManagerModal();
+}
+
+function preserveRoutineProgress(panel, routine) {
+  if (!panel.origins) return;
+  for (const prefix of ["gymRoutineSets_", "gymRoutineWeights_", "gymRoutineReps_"]) {
+    const key = prefix + routine.id;
+    const stored = localStorage.getItem(key);
+    if (!stored) continue;
+    const updated = RoutineBuilder.remapSets(JSON.parse(stored), panel.draft.data, panel.origins);
+    localStorage.setItem(key, JSON.stringify(updated));
+  }
+}
+
+async function routineApi(path, method = "GET", body) {
+  const endpoint = getAuthApiEndpoint(path);
+  const headers = getApiAuthHeaders();
+  if (!headers.Authorization) throw new Error("Iniciá sesión para sincronizar tus cambios.");
+  if (!endpoint) throw new Error("No hay un servidor configurado para sincronizar.");
+  const response = await fetch(endpoint, {
+    method,
+    headers: body ? { ...headers, "Content-Type": "application/json" } : headers,
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
   });
-  
-  safeCreateIcons();
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error || "No se pudo completar la operación.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function activeWorkbench(panel) {
+  return routineDialog().open && routineWorkbench === panel && panel.owner === routineOwnerId();
+}
+
+async function loadCustomExercises(panel) {
+  if (panel.loading || panel.customLoaded || !getApiAuthHeaders().Authorization) return;
+  panel.loading = true;
+  try {
+    const data = await routineApi("/api/exercises/custom");
+    if (!activeWorkbench(panel)) return;
+    panel.custom = Array.isArray(data.exercises) ? data.exercises : [];
+    panel.customLoaded = true;
+  } catch (error) {
+    if (activeWorkbench(panel)) panel.message = error.message;
+  } finally {
+    panel.loading = false;
+    if (activeWorkbench(panel) && panel.view === "catalog") panel.refreshResults?.();
+  }
+}
+
+function renderExerciseCatalog(panel, body) {
+  const picker = panel.picker;
+  const results = routineElement("div", null, "routine-stack");
+  results.setAttribute("aria-live", "polite");
+  const filters = panel.filters ||= {};
+  const draw = () => {
+    if (!activeWorkbench(panel) && routineDialog().open) return;
+    const exercises = CatalogCore.searchExercises([...CatalogCore.BASE_EXERCISES, ...panel.custom], filters);
+    results.replaceChildren();
+    if (!exercises.length) results.append(routineElement("p", panel.loading ? "Cargando tus ejercicios…" : "No hay ejercicios para estos filtros."));
+    for (const exercise of exercises) results.append(renderCatalogExercise(panel, exercise));
+    routineStatus(panel.message);
+  };
+  panel.refreshResults = draw;
+
+  const search = routineText(filters.query, 100, (query) => {
+    filters.query = query;
+    draw();
+  });
+  search.type = "search";
+  const fields = routineElement("div", null, "routine-fields");
+  const sourceOptions = [["", "Todos"], ["base", "Catálogo base"], ["custom", "Mis ejercicios"]];
+  fields.append(
+    routineField("Buscar ejercicios", search),
+    routineSelect("Grupo muscular", [["", "Todos"], ...routineOptions(CatalogCore.MUSCLE_GROUPS)], filters.muscleGroup || "", (value) => {
+      filters.muscleGroup = value;
+      draw();
+    }),
+    routineSelect("Equipamiento", [["", "Todos"], ...routineOptions(CatalogCore.EQUIPMENT)], filters.equipment || "", (value) => {
+      filters.equipment = value;
+      draw();
+    }),
+    routineSelect("Origen", sourceOptions, filters.source || "", (value) => {
+      filters.source = value;
+      draw();
+    }),
+  );
+  if (picker?.muscleGroup) fields.children[1].querySelector("select").disabled = true;
+
+  const actions = routineElement("div", null, "routine-actions");
+  if (picker) actions.append(routineButton("Volver al constructor", () => {
+    panel.picker = null;
+    panel.view = "editor";
+    panel.message = "";
+    renderRoutineWorkbench();
+  }));
+  if (getApiAuthHeaders().Authorization) actions.append(routineButton("Crear ejercicio", () => {
+    panel.customExercise = null;
+    panel.view = "custom";
+    panel.message = "";
+    renderRoutineWorkbench();
+  }, "routine-primary"));
+
+  body.append(fields, actions, results);
+  draw();
+}
+
+function renderCatalogExercise(panel, exercise) {
+  const card = routineElement("article", null, "routine-card routine-exercise-card");
+  const isBase = CatalogCore.BASE_EXERCISES.includes(exercise);
+  const thumbnail = routineElement(isBase ? "img" : "span", null, "routine-exercise-thumb");
+  if (isBase) {
+    thumbnail.loading = "lazy";
+    thumbnail.src = exercise.image;
+    thumbnail.alt = "";
+  } else {
+    thumbnail.textContent = exercise.name.slice(0, 2).toUpperCase();
+    thumbnail.setAttribute("aria-hidden", "true");
+  }
+  const info = routineElement("div");
+  info.append(
+    routineElement("h3", exercise.name),
+    routineElement("small", routineCodeLabel(exercise.muscleGroup) + " · " + routineCodeLabel(exercise.equipment)),
+  );
+  card.append(thumbnail, info);
+
+  const actions = routineElement("div", null, "routine-actions");
+  if (panel.picker) {
+    actions.append(routineButton(panel.picker.index == null ? "Agregar" : "Reemplazar", () => selectCatalogExercise(panel, exercise), "routine-primary"));
+  } else if (!isBase) {
+    actions.append(routineButton("Editar", () => {
+      panel.customExercise = exercise;
+      panel.view = "custom";
+      panel.message = "";
+      renderRoutineWorkbench();
+    }));
+    actions.append(routineButton("Eliminar", () => deleteCustomExercise(panel, exercise), "routine-danger"));
+  }
+  if (actions.childElementCount) card.append(actions);
+  return card;
+}
+
+function selectCatalogExercise(panel, exercise) {
+  if (!activeWorkbench(panel) || panel.readOnly) return;
+  const { index, muscleGroup } = panel.picker;
+  const day = panel.draft.data[panel.day];
+  if (index == null) RoutineBuilder.addExercise(day, exercise);
+  else if (!RoutineBuilder.replaceExercise(day, index, exercise, muscleGroup)) {
+    routineStatus("Revisá la prescripción del ejercicio antes de reemplazarlo.");
+    return;
+  }
+  panel.view = "editor";
+  panel.picker = null;
+  panel.message = "";
+  renderRoutineWorkbench();
+}
+
+function renderCustomExerciseForm(panel, body) {
+  const exercise = panel.customExercise || {};
+  const form = routineElement("form", null, "routine-stack");
+  const fields = routineElement("div", null, "routine-fields");
+  const name = routineText(exercise.name, 100);
+  name.required = true;
+  name.name = "name";
+  fields.append(routineField("Nombre", name));
+
+  for (const [key, label, options, value] of [
+    ["muscleGroup", "Grupo muscular", routineOptions(CatalogCore.MUSCLE_GROUPS), exercise.muscleGroup || panel.picker?.muscleGroup],
+    ["equipment", "Equipamiento", routineOptions(CatalogCore.EQUIPMENT), exercise.equipment],
+    ["movementPattern", "Patrón", [["", "Sin especificar"], ...routineOptions(CatalogCore.MOVEMENT_PATTERNS)], exercise.movementPattern],
+  ]) {
+    const field = routineSelect(label, options, value || options[0][0]);
+    const select = field.querySelector("select");
+    select.name = key;
+    if (key === "muscleGroup" && panel.picker?.muscleGroup) select.disabled = true;
+    fields.append(field);
+  }
+
+  for (const [key, label, value, min, max] of [
+    ["defaultSets", "Series", exercise.defaultSets ?? 3, 1, 20],
+    ["defaultReps", "Repeticiones", exercise.defaultReps ?? "8-12"],
+    ["defaultRestSec", "Descanso (s)", exercise.defaultRestSec ?? 90, 15, 600],
+  ]) {
+    const input = routineText(value, 7);
+    input.name = key;
+    input.required = true;
+    if (min != null) {
+      input.type = "number";
+      input.min = min;
+      input.max = max;
+    }
+    fields.append(routineField(label, input));
+  }
+
+  const notes = routineElement("textarea");
+  notes.name = "notes";
+  notes.maxLength = 500;
+  notes.value = exercise.notes || "";
+
+  const actions = routineElement("div", null, "routine-actions");
+  const save = routineElement("button", "Guardar ejercicio", "routine-primary");
+  save.type = "submit";
+  actions.append(save, routineButton("Cancelar", () => {
+    if (panel.saving) return;
+    panel.view = "catalog";
+    panel.message = "";
+    renderRoutineWorkbench();
+  }));
+  form.append(fields, routineField("Nota técnica", notes), actions);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!activeWorkbench(panel) || panel.saving) return;
+    const values = Object.fromEntries(new FormData(form));
+    if (panel.picker?.muscleGroup) values.muscleGroup = panel.picker.muscleGroup;
+    const checked = CatalogCore.validateCustomExercise(values);
+    if (!checked.ok) return routineStatus(checked.error);
+    panel.saving = save.disabled = true;
+    try {
+      const idPath = exercise.id ? "/" + encodeURIComponent(exercise.id) : "";
+      const saved = (await routineApi("/api/exercises/custom" + idPath, exercise.id ? "PATCH" : "POST", checked.value)).exercise;
+      if (!activeWorkbench(panel)) return;
+      panel.custom = [...panel.custom.filter(({ id }) => id !== saved.id), saved];
+      panel.view = "catalog";
+      panel.message = "Ejercicio guardado.";
+      if (panel.picker) selectCatalogExercise(panel, saved);
+      else renderRoutineWorkbench();
+    } catch (error) {
+      if (activeWorkbench(panel)) routineStatus(error.message);
+    } finally {
+      panel.saving = save.disabled = false;
+    }
+  });
+  body.append(form);
+}
+
+async function deleteCustomExercise(panel, exercise) {
+  if (!activeWorkbench(panel) || panel.saving || !window.confirm("¿Eliminar " + exercise.name + " de tus ejercicios?")) return;
+  panel.saving = true;
+  try {
+    await routineApi("/api/exercises/custom/" + encodeURIComponent(exercise.id), "DELETE");
+    if (!activeWorkbench(panel)) return;
+    panel.custom = panel.custom.filter(({ id }) => id !== exercise.id);
+    panel.message = "Ejercicio eliminado.";
+    renderRoutineWorkbench();
+  } catch (error) {
+    if (activeWorkbench(panel)) routineStatus(error.message);
+  } finally {
+    panel.saving = false;
+  }
 }
 
 function selectActiveRoutine(id) {
   const targetRoutine = routinesList.find(r => r.id === id);
-  if (!targetRoutine) {
+  if (!RoutineBuilder.ownsRoutine(targetRoutine, routineOwnerId())) {
     console.warn("Routine not found:", id);
     return;
   }
@@ -8776,57 +9270,53 @@ function selectBaseRoutine() {
 }
 
 function renameRoutine(id) {
-  const routine = routinesList.find(r => r.id === id);
-  if (!routine) return;
-  
-  const newName = prompt("Ingresa el nuevo nombre para la rutina:", routine.name);
-  if (newName === null) return; // cancelled
-  const trimmed = newName.trim();
-  if (trimmed === "") {
-    alert("El nombre de la rutina no puede estar vacío.");
-    return;
-  }
-  
-  routine.name = trimmed;
-  localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
-  renderRoutinesList();
-  logToScreen(`Rutina renombrada a "${trimmed}"`, "success");
+  const routine = routinesList.find((entry) => entry.id === id);
+  if (RoutineBuilder.canEditRoutine(routine, routineOwnerId())) openRoutineBuilder(id);
 }
 
-function deleteRoutine(id) {
-  if (id === activeRoutineId) {
-    alert("No puedes borrar la rutina que está activa.");
+async function deleteRoutine(id) {
+  const routine = routinesList.find((entry) => entry.id === id);
+  const owner = routineOwnerId();
+  if (deletingRoutines.size || !RoutineBuilder.canEditRoutine(routine, owner)) return;
+  const fallback = routinesList.find((entry) => entry.id !== id && RoutineBuilder.ownsRoutine(entry, owner));
+  if (id === activeRoutineId && !fallback) {
+    window.alert("Creá otra rutina antes de eliminar la rutina activa.");
     return;
   }
-  const routine = routinesList.find(r => r.id === id);
-  if (routine?.isBase) {
-    alert("No puedes borrar la rutina base.");
-    return;
-  }
-  if (routinesList.length <= 1) {
-    alert("Debes tener al menos una rutina guardada.");
-    return;
-  }
-  if (!routine) return;
-  
-  showConfirmModal(
-    "¿Eliminar Rutina?",
-    `¿Estás seguro de que quieres eliminar la rutina "${routine.name}"? Esta acción no se puede deshacer y borrará sus pesos registrados.`,
-    () => {
-      routinesList = routinesList.filter(r => r.id !== id);
-      localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
-      
-      // Clean up localstorage sets & weights for that routine
-      localStorage.removeItem("gymRoutineSets_" + id);
-      localStorage.removeItem("gymRoutineWeights_" + id);
-      localStorage.removeItem("gymRoutineReps_" + id);
-
-      scheduleCloudSync();
-      
-      renderRoutinesList();
-      logToScreen(`Rutina "${routine.name}" eliminada.`, "success");
+  if (!window.confirm("¿Eliminar la rutina " + routine.name + "? El historial se conserva.")) return;
+  deletingRoutines.add(id);
+  try {
+    await Promise.allSettled([...cloudSaveRequests]);
+    if (owner !== routineOwnerId()) return;
+    const endpoint = getAuthApiEndpoint("/api/state");
+    const uid = getStoredAuthSession()?.user?.id;
+    if (uid && endpoint) {
+      try {
+        await routineApi("/api/state?routine_id=" + encodeURIComponent(id), "DELETE");
+      } catch (error) {
+        if (error.status !== 404 || error.message !== "Rutina no disponible.") throw error;
+      }
+      if (owner !== routineOwnerId()) return;
+    } else if (uid) {
+      await directSupabaseFetch("routines?id=eq." + encodeURIComponent(id) + "&user_id=eq." + encodeURIComponent(uid) + "&is_base=eq.false", {
+        method: "PATCH",
+        body: JSON.stringify({ deleted_at: new Date().toISOString(), is_active: false }),
+      });
+      if (owner !== routineOwnerId()) return;
     }
-  );
+    routinesList = routinesList.filter((entry) => entry.id !== id);
+    localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
+    lastLocalChangeTime = Date.now();
+    if (id === activeRoutineId && fallback) selectActiveRoutine(fallback.id);
+    for (const prefix of ["gymRoutineSets_", "gymRoutineWeights_", "gymRoutineReps_"]) {
+      localStorage.removeItem(prefix + id);
+    }
+    renderRoutinesList();
+  } catch (error) {
+    if (owner === routineOwnerId()) window.alert(error.message);
+  } finally {
+    deletingRoutines.delete(id);
+  }
 }
 
 // --- AI ROUTINE GENERATOR CHAT FUNCTIONS ---
@@ -9240,6 +9730,9 @@ function getRoutineFocusName(text) {
 
 // Wire up global variables so that elements inline events can call them
 window.openRoutinesManagerModal = openRoutinesManagerModal;
+window.openRoutineBuilder = openRoutineBuilder;
+window.openRoutineTemplates = openRoutineTemplates;
+window.openExerciseLibrary = openExerciseLibrary;
 window.closeRoutinesManagerModal = closeRoutinesManagerModal;
 window.selectActiveRoutine = selectActiveRoutine;
 window.selectBaseRoutine = selectBaseRoutine;
@@ -9774,30 +10267,7 @@ window.initSessionStopwatch = initSessionStopwatch;
 
 
 function getLastReps(exerciseName, user, dayIndex) {
-  const dates = Object.keys(trainingHistory).sort(
-    (a, b) => new Date(b) - new Date(a),
-  );
-
-  const dayRoutine = routineData[dayIndex];
-  if (!dayRoutine) return "";
-
-  const exIndex = dayRoutine.exercises.findIndex(
-    (e) => e.name === exerciseName,
-  );
-  if (exIndex === -1) return "";
-
-  for (const date of dates) {
-    const dayData = trainingHistory[date];
-    if (dayData && dayData.reps) {
-      for (let s = 0; s < 6; s++) {
-        const key = `${dayIndex}-${exIndex}-${s}`;
-        if (dayData.reps[key] && dayData.reps[key][user]) {
-          return dayData.reps[key][user];
-        }
-      }
-    }
-  }
-  return "";
+  return findHistoricalPrescription("reps", exerciseName, user, dayIndex);
 }
 // Global Helpers
 window.addExerciseSet = function(tabId, exerciseIndex) {
@@ -13009,6 +13479,11 @@ function clearLocalAccountState() {
       partner: null,
       pending_invite: null,
     };
+  }
+
+  if (typeof routineWorkbench !== "undefined" && routineWorkbench) {
+    routineWorkbench = null;
+    if (routineDialog()?.open) routineDialog().close();
   }
 
   routinesList = [];
