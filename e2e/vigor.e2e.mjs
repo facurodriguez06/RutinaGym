@@ -1,0 +1,414 @@
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test, expect } from "@playwright/test";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const wwwDir = path.resolve(__dirname, "..", "www");
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+};
+
+const TEST_UID = "11111111-1111-4111-8111-111111111111";
+const CUSTOM_ID = "custom-99999999-9999-4999-8999-999999999999";
+const TEST_TOKEN = "e2e-valid-jwt-token";
+
+const GENERATED_ROUTINE = {
+  name: "Fuerza E2E 2 días",
+  rationale: "Rutina determinista para verificación E2E.",
+  source: "ai",
+  days: [
+    {
+      day: "Día 1",
+      title: "Empuje",
+      exercises: [
+        {
+          exerciseId: "press-banca-barra",
+          exerciseName: "Press de banca con barra",
+          name: "Press de banca con barra",
+          muscleGroup: "pecho",
+          muscles: { primary: ["chest"], secondary: ["triceps", "shoulders"] },
+          sets: 3,
+          reps: "8-10",
+          restSec: 90,
+          targetWeight: null,
+          notes: "Controlar excéntrica",
+          order: 0,
+        },
+      ],
+    },
+    {
+      day: "Día 2",
+      title: "Pierna",
+      exercises: [
+        {
+          exerciseId: "sentadilla-libre-barra",
+          exerciseName: "Sentadilla libre con barra",
+          name: "Sentadilla libre con barra",
+          muscleGroup: "pierna_gluteo",
+          muscles: { primary: ["quads"], secondary: ["abs"] },
+          sets: 3,
+          reps: "6-8",
+          restSec: 120,
+          targetWeight: null,
+          notes: "Firme",
+          order: 0,
+        },
+      ],
+    },
+  ],
+};
+
+const REFINED_ROUTINE = {
+  ...GENERATED_ROUTINE,
+  name: "Fuerza E2E Refinada",
+  rationale: "Ajustada tras refinamiento E2E.",
+};
+
+let server;
+let baseUrl;
+
+function startStaticServer() {
+  return new Promise((resolve) => {
+    server = http.createServer((req, res) => {
+      const urlPath = new URL(req.url, "http://127.0.0.1").pathname;
+      const target = urlPath === "/" ? "/index.html" : urlPath;
+      const fullPath = path.resolve(wwwDir, "." + target);
+      if (!fullPath.startsWith(wwwDir + path.sep) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+        res.writeHead(404);
+        res.end("Not found");
+        return;
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+      fs.createReadStream(fullPath).pipe(res);
+    });
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      baseUrl = `http://127.0.0.1:${addr.port}`;
+      resolve();
+    });
+  });
+}
+
+async function setupSeededPage(page) {
+  const pageErrors = [];
+  const consoleErrors = [];
+  const notFoundAssets = [];
+  const apiAuthHeaders = {};
+  let directGeminiCalls = 0;
+
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") consoleErrors.push(msg.text());
+  });
+  page.on("response", (res) => {
+    if (res.status() === 404 && res.url().startsWith(baseUrl) && !new URL(res.url()).pathname.startsWith("/api/")) {
+      notFoundAssets.push(res.url());
+    }
+  });
+
+  await page.route("https://generativelanguage.googleapis.com/**", (route) => {
+    directGeminiCalls += 1;
+    route.abort();
+  });
+
+  await page.route("https://api.open-meteo.com/**", (route) => {
+    route.fulfill({ json: { current_weather: { temperature: 22, weathercode: 0 } } });
+  });
+
+  // Mock Supabase Auth & REST cleanly
+  await page.route("https://*.supabase.co/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.includes("/auth/v1/user")) {
+      return route.fulfill({ json: { id: TEST_UID, email: "e2e@vigor.test" } });
+    }
+    if (url.pathname.includes("/rest/v1/profiles")) {
+      return route.fulfill({
+        json: [{
+          id: TEST_UID,
+          display_name: "Nico",
+          role: "user",
+          status: "active",
+          training_mode: "solo",
+          onboarding_completed: true,
+          theme_mode: "dark",
+          accent_color: "#10b981",
+          weight_unit: "kg",
+        }],
+      });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    const auth = route.request().headers()["authorization"] || "";
+    apiAuthHeaders[url.pathname] = auth;
+
+    if (url.pathname === "/api/duo/status") {
+      return route.fulfill({
+        json: {
+          training_mode: "solo",
+          onboarding_completed: true,
+          has_active_link: false,
+          partner: null,
+          pending_invite: null,
+        },
+      });
+    }
+    if (url.pathname === "/api/state") {
+      if (route.request().method() === "GET") {
+        return route.fulfill({
+          json: {
+            profiles: [{ id: TEST_UID, display_name: "Nico", training_mode: "solo", onboarding_completed: true }],
+            routines: [],
+            routine_days: [],
+            routine_exercises: [],
+            training_history: [],
+            gamification: [],
+            water_state: [],
+            nutrition_goals: [],
+            nutrition_meals: [],
+          },
+        });
+      }
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (url.pathname === "/api/exercises/custom") {
+      return route.fulfill({ json: { exercises: [] } });
+    }
+    if (url.pathname === "/api/barcode-food") {
+      return route.fulfill({ status: 404, json: { errorCode: "PRODUCT_NOT_FOUND", error: "No encontrado" } });
+    }
+    if (url.pathname === "/api/analyze-food") {
+      return route.fulfill({
+        json: {
+          mealName: "Pollo",
+          items: [{ name: "Pechuga", estimatedGrams: 100, calories: 165, protein: 31, carbs: 0, fat: 3.6, fiber: 0 }],
+          totals: { calories: 165, protein: 31, carbs: 0, fat: 3.6, fiber: 0 },
+          confidence: "alta",
+          briefNote: "Ok",
+          provider: "gemini",
+        },
+      });
+    }
+    if (url.pathname === "/api/routines/generate") {
+      const body = JSON.parse(route.request().postData() || "{}");
+      const routine = body.mode === "refine" ? REFINED_ROUTINE : GENERATED_ROUTINE;
+      return route.fulfill({ json: { routine, provider: "gemini" } });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  // Override config.js so browser stays strictly offline/mocked without real Supabase keys
+  await page.route("**/config.js", (route) => {
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.__SUPABASE_URL__ = "https://mock.supabase.co"; window.__SUPABASE_ANON_KEY__ = "mock-anon"; window.__AUTH_REQUIRED__ = true;`,
+    });
+  });
+
+  await page.addInitScript(({ uid, token }) => {
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+    localStorage.setItem(
+      "vigor_auth_session",
+      JSON.stringify({ access_token: token, refresh_token: "e2e-refresh", expires_at: expiresAt, user: { id: uid, email: "e2e@vigor.test" } }),
+    );
+    localStorage.setItem(
+      "vigor_user_profile",
+      JSON.stringify({ id: uid, display_name: "Nico", role: "user", status: "active", training_mode: "solo", onboarding_completed: true, theme_mode: "dark", accent_color: "#10b981", weight_unit: "kg" }),
+    );
+    localStorage.setItem(
+      "vigor_duo_state",
+      JSON.stringify({ training_mode: "solo", onboarding_completed: true, has_active_link: false, partner: null, pending_invite: null }),
+    );
+    localStorage.setItem("gymTheme", "dark");
+    localStorage.setItem("gymActiveUser", "facu");
+    localStorage.setItem("vigor_who_trains_today", "facu");
+  }, { uid: TEST_UID, token: TEST_TOKEN });
+
+  // Always auto-accept confirm dialogs used by save/delete flows
+  page.on("dialog", (d) => d.accept());
+
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(300);
+
+  return {
+    pageErrors,
+    consoleErrors,
+    notFoundAssets,
+    apiAuthHeaders,
+    getDirectGeminiCalls: () => directGeminiCalls,
+  };
+}
+
+test.beforeAll(async () => {
+  await startStaticServer();
+});
+
+test.afterAll(async () => {
+  if (server) await new Promise((r) => server.close(r));
+});
+
+test("Flow 1 (Phase 4): generate -> refine -> open in Builder -> save with source='ai'", async ({ page }) => {
+  const diag = await setupSeededPage(page);
+
+  await page.evaluate(() => window.navigateTo("ai-routine"));
+  await expect(page.locator("#ai-routine-view")).toBeVisible();
+
+  await page.locator("#btn-generate-ai-routine").click();
+  await expect(page.locator("#ai-routine-preview")).toBeVisible();
+  await expect(page.locator("#ai-preview-name")).toHaveText("Fuerza E2E 2 días");
+
+  await page.locator("#ai-refine-input").fill("Renombrar y ajustar volumen");
+  await page.locator("#btn-refine-ai-routine").click();
+  await expect(page.locator("#ai-preview-name")).toHaveText("Fuerza E2E Refinada");
+
+  await page.getByRole("button", { name: /Editar en Constructor/i }).click();
+  await expect(page.locator("#routine-workbench")).toBeVisible();
+
+  await page.locator("#routine-workbench").getByRole("button", { name: /Guardar y activar/i }).click();
+  await expect(page.locator("#routines-list-container")).toContainText("Fuerza E2E Refinada");
+
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("gymRoutinesList") || "[]"));
+  const saved = stored.find((r) => r.name === "Fuerza E2E Refinada");
+  expect(saved).toBeTruthy();
+  expect(saved.source).toBe("ai");
+
+  expect(diag.apiAuthHeaders["/api/routines/generate"]).toBe(`Bearer ${TEST_TOKEN}`);
+  expect(diag.getDirectGeminiCalls()).toBe(0);
+  expect(diag.pageErrors).toEqual([]);
+  expect(diag.notFoundAssets).toEqual([]);
+});
+
+test("Flow 2 & 4 (Phase 5): progression panel matches ProgressionCore, survives deleted custom/routine, and wipes on logout", async ({ page }) => {
+  const diag = await setupSeededPage(page);
+
+  const comparison = await page.evaluate((customId) => {
+    routinesList = [
+      { id: "r-deleted", name: "Rutina borrada", deleted_at: "2026-12-20T00:00:00Z", isBase: false, data: [] },
+    ];
+    trainingHistory = {
+      "2026-12-01": {
+        facu: true,
+        weights: { "0-0-0": { facu: "60" }, "0-1-0": { facu: "30" } },
+        reps: { "0-0-0": { facu: "10" }, "0-1-0": { facu: "10" } },
+        completed_sets: { "0-0-0": { facu: true }, "0-1-0": { facu: true } },
+        exerciseSnapshots: {
+          facu: {
+            "0-0-0": { exerciseId: "press-banca-barra", exerciseName: "Press de banca con barra", routineId: "r-deleted" },
+            "0-1-0": { exerciseId: customId, exerciseName: "Remo viejo", routineId: "r-deleted" },
+          },
+        },
+      },
+      "2026-12-10": {
+        facu: true,
+        weights: { "0-0-0": { facu: "70" }, "0-1-0": { facu: "35" } },
+        reps: { "0-0-0": { facu: "10" }, "0-1-0": { facu: "10" } },
+        completed_sets: { "0-0-0": { facu: true }, "0-1-0": { facu: true } },
+        exerciseSnapshots: {
+          facu: {
+            "0-0-0": { exerciseId: "press-banca-barra", exerciseName: "Press de banca con barra", routineId: "r-deleted" },
+            "0-1-0": { exerciseId: customId, exerciseName: "Remo renombrado", routineId: "r-deleted" },
+          },
+        },
+      },
+    };
+    window.navigateTo("stats");
+    const summary = window.ProgressionCore.buildProgressionSummary(trainingHistory, {
+      slot: "facu",
+      catalogExercises: window.CatalogCore.BASE_EXERCISES,
+      customExercises: [],
+      routines: routinesList,
+    });
+    return summary;
+  }, CUSTOM_ID);
+
+  await expect(page.locator("#progression-analytics-panel")).toBeVisible();
+  await expect(page.locator("#progression-detail-content")).toBeVisible();
+
+  // Select bench press and compare exact DOM values vs ProgressionCore
+  await page.locator("#progression-exercise-select").selectOption("press-banca-barra");
+  const bench = comparison.byId["press-banca-barra"];
+  await expect(page.locator("#progression-kpi-weight")).toHaveText(`${bench.prs.bestWeight.value} kg`);
+  await expect(page.locator("#progression-kpi-e1rm")).toHaveText(`${bench.prs.bestEstimated1RM.value} kg`);
+  await expect(page.locator("#progression-kpi-volume")).toHaveText(`${bench.prs.bestVolume.value} kg`);
+  await expect(page.locator("#progression-sessions-list li")).toHaveCount(2);
+
+  // Switch to deleted/renamed custom exercise
+  await page.locator("#progression-exercise-select").selectOption(CUSTOM_ID);
+  const custom = comparison.byId[CUSTOM_ID];
+  await expect(page.locator("#progression-exercise-meta")).toContainText("eliminado");
+  await expect(page.locator("#progression-kpi-weight")).toHaveText(`${custom.prs.bestWeight.value} kg`);
+
+  // Flow 4: logout wipe clears both aiRoutineDraft and progression selection/DOM
+  await page.evaluate(() => {
+    aiRoutineDraft = { name: "Borrador privado", days: [] };
+    clearLocalAccountState();
+  });
+  const afterWipe = await page.evaluate(() => ({
+    aiDraft: aiRoutineDraft,
+    selectedProg: selectedProgressionExerciseId,
+    progDetailHidden: document.getElementById("progression-detail-content")?.classList.contains("hidden"),
+    aiPreviewHidden: document.getElementById("ai-routine-preview")?.classList.contains("hidden"),
+  }));
+  expect(afterWipe.aiDraft).toBeNull();
+  expect(afterWipe.selectedProg).toBe("");
+  expect(afterWipe.progDetailHidden).toBe(true);
+  expect(afterWipe.aiPreviewHidden).toBe(true);
+  expect(diag.pageErrors).toEqual([]);
+});
+
+test("Flow 3 & 5: Bearer headers across all 5 endpoints, zero direct Gemini, dark/light mobile 390x844 with zero overflow", async ({ page }) => {
+  const diag = await setupSeededPage(page);
+
+  // Explicitly exercise all 5 protected endpoints through page fetch with app auth headers
+  const pathsChecked = await page.evaluate(async () => {
+    const hdrs = typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {};
+    const reqs = [
+      fetch("/api/state", { headers: hdrs }),
+      fetch("/api/exercises/custom", { headers: hdrs }),
+      fetch("/api/barcode-food?code=7790040119000", { headers: hdrs }),
+      fetch("/api/analyze-food", { method: "POST", headers: { "Content-Type": "application/json", ...hdrs }, body: JSON.stringify({ mode: "text", text: "pollo" }) }),
+      fetch("/api/routines/generate", { method: "POST", headers: { "Content-Type": "application/json", ...hdrs }, body: JSON.stringify({ goal: "fuerza", level: "intermedio", daysPerWeek: 3 }) }),
+    ];
+    await Promise.all(reqs);
+    return Object.keys(hdrs);
+  });
+  expect(pathsChecked).toContain("Authorization");
+  for (const ep of ["/api/state", "/api/exercises/custom", "/api/barcode-food", "/api/analyze-food", "/api/routines/generate"]) {
+    expect(diag.apiAuthHeaders[ep]).toBe(`Bearer ${TEST_TOKEN}`);
+  }
+  expect(diag.getDirectGeminiCalls()).toBe(0);
+
+  // Mobile 390x844 overflow check in dark & light themes across main views
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((t) => applyUserThemePreferences({ theme_mode: t, accent_color: "#10b981" }), theme);
+    for (const view of ["routine", "ai-routine", "stats"]) {
+      await page.evaluate((v) => window.navigateTo(v), view);
+      await page.waitForTimeout(100);
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(overflow.scrollWidth, `${theme} / ${view} horizontal overflow`).toBeLessThanOrEqual(overflow.innerWidth + 1);
+    }
+  }
+
+  expect(diag.pageErrors).toEqual([]);
+  expect(diag.notFoundAssets).toEqual([]);
+  const unexpectedConsole = diag.consoleErrors.filter((m) => !/404 \(Not Found\)/.test(m));
+  expect(unexpectedConsole).toEqual([]);
+});

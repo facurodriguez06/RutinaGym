@@ -1113,3 +1113,82 @@ html:not(.dark) #ai-routine-error {
   display: grid;
   gap: 0.5rem;
 }
+
+/* ==========================================================================
+   PROGRESSION ANALYTICS PANEL (FLAT PRECISION)
+   ========================================================================== */
+#progression-analytics-panel .prog-field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+#progression-analytics-panel .prog-field > span {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+#progression-analytics-panel input,
+#progression-analytics-panel select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel-alt);
+  color: var(--text-main);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+#progression-analytics-panel input:focus,
+#progression-analytics-panel select:focus {
+  border-color: var(--accent-vigor);
+}
+
+.prog-kpi-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel-alt);
+  min-width: 0;
+}
+
+.prog-kpi-label {
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+}
+
+.prog-kpi-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.prog-kpi-sub {
+  font-size: 0.7rem;
+  color: var(--text-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.prog-session-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel-alt);
+  font-size: 0.75rem;
+}

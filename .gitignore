@@ -6,3 +6,5 @@ www/
 .vercel
 .codegraph/
 .env
+playwright-report/
+test-results/

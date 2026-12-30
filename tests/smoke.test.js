@@ -32,7 +32,7 @@ function extractElementById(html, id) {
 }
 
 test("project entry files exist", () => {
-  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "duo-core.js", "ai-routine-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
+  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "duo-core.js", "progression-core.js", "ai-routine-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `Expected ${file} to exist`);
   }
 });
@@ -41,6 +41,7 @@ test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are c
   const buildJs = readFile("build.js");
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]auth-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]duo-core\.js['"]/);
+  assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]progression-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]ai-routine-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]nutrition-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]barcode-scanner\.js['"]/);
@@ -49,28 +50,31 @@ test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are c
   assert.match(buildJs, /__AUTH_REQUIRED__/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v37["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v38["']/);
   assert.match(swJs, /['"]\.\/auth-core\.js['"]/);
   assert.match(swJs, /['"]\.\/duo-core\.js['"]/);
+  assert.match(swJs, /['"]\.\/progression-core\.js['"]/);
   assert.match(swJs, /['"]\.\/ai-routine-core\.js['"]/);
   assert.match(swJs, /['"]\.\/nutrition-core\.js['"]/);
   assert.match(swJs, /['"]\.\/barcode-scanner\.js['"]/);
 
   const indexHtml = readFile("index.html");
-  assert.match(indexHtml, /href=["']styles\.css\?v=16["']/i);
+  assert.match(indexHtml, /href=["']styles\.css\?v=17["']/i);
   const authIdx = indexHtml.search(/<script\s+[^>]*src=["']auth-core\.js["'][^>]*>/i);
   const duoIdx = indexHtml.search(/<script\s+[^>]*src=["']duo-core\.js["'][^>]*>/i);
+  const progIdx = indexHtml.search(/<script\s+[^>]*src=["']progression-core\.js["'][^>]*>/i);
   const aiCoreIdx = indexHtml.search(/<script\s+[^>]*src=["']ai-routine-core\.js["'][^>]*>/i);
   const coreIdx = indexHtml.search(/<script\s+[^>]*src=["']nutrition-core\.js["'][^>]*>/i);
   const barcodeIdx = indexHtml.search(/<script\s+[^>]*src=["']barcode-scanner\.js["'][^>]*>/i);
   const scriptIdx = indexHtml.search(/<script\s+[^>]*src=["']script\.js["'][^>]*>/i);
   assert.ok(authIdx !== -1, "Expected index.html to load auth-core.js");
   assert.ok(duoIdx !== -1, "Expected index.html to load duo-core.js");
+  assert.ok(progIdx !== -1, "Expected index.html to load progression-core.js");
   assert.ok(aiCoreIdx !== -1, "Expected index.html to load ai-routine-core.js");
   assert.ok(coreIdx !== -1, "Expected index.html to load nutrition-core.js");
   assert.ok(barcodeIdx !== -1, "Expected index.html to load barcode-scanner.js");
   assert.ok(scriptIdx !== -1, "Expected index.html to load script.js");
-  assert.ok(authIdx < scriptIdx && duoIdx < scriptIdx && aiCoreIdx < scriptIdx && coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected core modules before script.js");
+  assert.ok(authIdx < scriptIdx && duoIdx < scriptIdx && progIdx < scriptIdx && aiCoreIdx < scriptIdx && coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected core modules before script.js");
 });
 
 test("index.html renders flat precision nutrition view and food scanner modal without emojis or gradients", () => {
@@ -446,4 +450,16 @@ test("post-phase-4 hardening migration fixes advisors and removes legacy Gemini 
   assert.match(sql, /idx_routine_exercises_routine_day_id/);
   assert.match(sql, /idx_duo_invites_used_by/);
   assert.match(sql, /idx_invite_codes_created_by/);
+});
+
+test("progression analytics panel follows Flat Precision rules and clears state on logout", () => {
+  const indexHtml = readFile("index.html");
+  const scriptJs = readFile("script.js");
+  const panel = extractElementById(indexHtml, "progression-analytics-panel");
+  assert.ok(panel.length > 0, "Expected #progression-analytics-panel in index.html");
+  assert.match(panel, /1RM estimado/i);
+  assert.equal(/\p{Extended_Pictographic}/u.test(panel), false, "#progression-analytics-panel must contain zero emojis");
+  assert.equal(/bg-gradient/i.test(panel), false, "#progression-analytics-panel must contain zero bg-gradient classes");
+  assert.match(scriptJs, /renderProgressionPanel/);
+  assert.match(scriptJs, /selectedProgressionExerciseId\s*=\s*""/);
 });

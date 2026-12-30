@@ -5,6 +5,7 @@
   "main": "recovery_script.js",
   "scripts": {
     "test": "node --test",
+    "test:e2e": "playwright test",
     "build": "node build.js",
     "start": "node server.js",
     "cap:sync": "npm run build && npx cap sync",
@@ -31,6 +32,7 @@
     "@capacitor/ios": "^8.3.4"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.3.4"
+    "@capacitor/cli": "^8.3.4",
+    "@playwright/test": "^1.66.1"
   }
 }

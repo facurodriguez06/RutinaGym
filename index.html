@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=16">
+    <link rel="stylesheet" href="styles.css?v=17">
 
     <style>
         /* Hide Number Input Spinners */
@@ -342,6 +342,66 @@
                     <p class="text-slate-400 text-sm">Visualiza tus mejores marcas</p>
                 </div>
             </header>
+
+            <section id="progression-analytics-panel" class="glass-panel rounded-xl p-4 sm:p-5 mb-6 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-9 h-9 rounded-lg bg-[var(--bg-panel-alt)] border border-[var(--border-strong)] flex items-center justify-center text-[var(--accent-vigor)] shrink-0">
+                            <i data-lucide="trending-up" class="w-5 h-5"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h2 class="text-base font-bold text-[var(--text-main)] leading-tight">Progresión por ejercicio</h2>
+                            <p class="text-xs text-[var(--text-dim)]">PRs y 1RM estimado (Epley 1–12 reps) según tu historial</p>
+                        </div>
+                    </div>
+                    <span id="progression-trend-badge" class="hidden px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-mono shrink-0 self-start sm:self-auto"></span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label class="prog-field">
+                        <span>Buscar ejercicio</span>
+                        <input id="progression-exercise-search" type="search" maxlength="80" placeholder="Filtrar por nombre...">
+                    </label>
+                    <label class="prog-field">
+                        <span>Ejercicio</span>
+                        <select id="progression-exercise-select" aria-label="Seleccionar ejercicio para ver progresión"></select>
+                    </label>
+                </div>
+
+                <div id="progression-empty-state" class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] p-5 text-center space-y-1">
+                    <p class="text-sm font-semibold text-[var(--text-main)]">Todavía no hay registros para analizar</p>
+                    <p class="text-xs text-[var(--text-dim)]">Completá una sesión con peso y repeticiones para ver tus marcas y evolución.</p>
+                </div>
+
+                <div id="progression-detail-content" class="hidden space-y-4">
+                    <div id="progression-exercise-meta" class="text-xs text-[var(--text-dim)]"></div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div class="prog-kpi-card">
+                            <span class="prog-kpi-label">Mejor peso</span>
+                            <strong id="progression-kpi-weight" class="prog-kpi-value">—</strong>
+                            <small id="progression-kpi-weight-date" class="prog-kpi-sub"></small>
+                        </div>
+                        <div class="prog-kpi-card">
+                            <span class="prog-kpi-label">1RM estimado (Epley)</span>
+                            <strong id="progression-kpi-e1rm" class="prog-kpi-value">—</strong>
+                            <small id="progression-kpi-e1rm-date" class="prog-kpi-sub"></small>
+                        </div>
+                        <div class="prog-kpi-card">
+                            <span class="prog-kpi-label">Mayor volumen / sesión</span>
+                            <strong id="progression-kpi-volume" class="prog-kpi-value">—</strong>
+                            <small id="progression-kpi-volume-date" class="prog-kpi-sub"></small>
+                        </div>
+                    </div>
+
+                    <div id="progression-chart-container" class="rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] p-3 overflow-x-auto"></div>
+
+                    <div class="space-y-2">
+                        <h3 class="text-xs font-semibold uppercase tracking-wider text-[var(--text-dim)]">Historial cronológico</h3>
+                        <ul id="progression-sessions-list" class="space-y-2"></ul>
+                    </div>
+                </div>
+            </section>
 
             <div id="charts-container" class="space-y-8">
                 <!-- Charts will be injected here -->
@@ -3020,6 +3080,7 @@
     <script src="duo-core.js"></script>
     <script src="catalog-core.js"></script>
     <script src="routine-builder.js"></script>
+    <script src="progression-core.js"></script>
     <script src="ai-routine-core.js"></script>
     <script src="nutrition-core.js"></script>
     <script src="barcode-scanner.js"></script>

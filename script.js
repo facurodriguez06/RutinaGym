@@ -3977,7 +3977,276 @@ function disableBackgroundMode() {
 }
 
 // --- CHARTS LOGIC ---
+var selectedProgressionExerciseId = "";
+var progressionSearchQuery = "";
+var customExercisesCache = [];
+var customExercisesCacheLoaded = false;
+var customExercisesCacheLoading = false;
+
+async function ensureProgressionCustomExercisesLoaded() {
+  if (customExercisesCacheLoaded || customExercisesCacheLoading) return;
+  const auth = typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {};
+  if (!auth.Authorization || typeof routineApi !== "function") return;
+  customExercisesCacheLoading = true;
+  try {
+    const data = await routineApi("/api/exercises/custom");
+    customExercisesCache = Array.isArray(data?.exercises) ? data.exercises : [];
+    customExercisesCacheLoaded = true;
+    if (currentView === "stats" && typeof renderProgressionPanel === "function") {
+      renderProgressionPanel();
+    }
+  } catch (_) {
+    // Keep cache empty without blocking progression view.
+  } finally {
+    customExercisesCacheLoading = false;
+  }
+}
+
+function getProgressionCoreApi() {
+  return typeof window !== "undefined" && window.ProgressionCore ? window.ProgressionCore : null;
+}
+
+function renderProgressionChartSvg(container, sessions) {
+  container.replaceChildren();
+  const points = sessions
+    .map((s) => ({
+      date: s.date,
+      value: s.bestEstimated1RM !== null ? s.bestEstimated1RM : s.bestWeight,
+      metric: s.bestEstimated1RM !== null ? "1RM est." : "Peso",
+    }))
+    .filter((p) => Number.isFinite(p.value) && p.value > 0);
+
+  if (points.length === 0) {
+    const p = document.createElement("p");
+    p.className = "text-xs text-[var(--text-dim)] text-center py-4";
+    p.textContent = "Sin puntos numéricos suficientes para graficar.";
+    container.append(p);
+    return;
+  }
+
+  const ns = "http://www.w3.org/2000/svg";
+  const width = 560;
+  const height = 160;
+  const padX = 36;
+  const padY = 22;
+  const innerW = width - padX * 2;
+  const innerH = height - padY * 2;
+
+  const vals = points.map((p) => p.value);
+  const minVal = Math.min(...vals);
+  const maxVal = Math.max(...vals);
+  const span = maxVal - minVal || 1;
+
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("class", "w-full h-36 block");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Evolución de ${points[0].metric}`);
+
+  // Baseline grid
+  const lineBase = document.createElementNS(ns, "line");
+  lineBase.setAttribute("x1", String(padX));
+  lineBase.setAttribute("x2", String(width - padX));
+  lineBase.setAttribute("y1", String(height - padY));
+  lineBase.setAttribute("y2", String(height - padY));
+  lineBase.setAttribute("stroke", "currentColor");
+  lineBase.setAttribute("stroke-opacity", "0.18");
+  svg.append(lineBase);
+
+  const coords = points.map((p, idx) => {
+    const x = points.length === 1 ? width / 2 : padX + (idx / (points.length - 1)) * innerW;
+    const y = points.length === 1 || maxVal === minVal ? height / 2 : padY + (1 - (p.value - minVal) / span) * innerH;
+    return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, ...p };
+  });
+
+  if (coords.length >= 2) {
+    const polyline = document.createElementNS(ns, "polyline");
+    polyline.setAttribute("fill", "none");
+    polyline.setAttribute("stroke", "var(--accent-vigor)");
+    polyline.setAttribute("stroke-width", "2.5");
+    polyline.setAttribute("stroke-linejoin", "round");
+    polyline.setAttribute("stroke-linecap", "round");
+    polyline.setAttribute("points", coords.map((c) => `${c.x},${c.y}`).join(" "));
+    svg.append(polyline);
+  }
+
+  for (const c of coords) {
+    const circle = document.createElementNS(ns, "circle");
+    circle.setAttribute("cx", String(c.x));
+    circle.setAttribute("cy", String(c.y));
+    circle.setAttribute("r", "4");
+    circle.setAttribute("fill", "var(--accent-vigor)");
+    const title = document.createElementNS(ns, "title");
+    title.textContent = `${c.date}: ${c.value} kg (${c.metric})`;
+    circle.append(title);
+    svg.append(circle);
+  }
+
+  const labelLeft = document.createElementNS(ns, "text");
+  labelLeft.setAttribute("x", String(padX));
+  labelLeft.setAttribute("y", String(height - 5));
+  labelLeft.setAttribute("fill", "currentColor");
+  labelLeft.setAttribute("fill-opacity", "0.65");
+  labelLeft.setAttribute("font-size", "10");
+  labelLeft.textContent = coords[0].date;
+
+  const labelRight = document.createElementNS(ns, "text");
+  labelRight.setAttribute("x", String(width - padX));
+  labelRight.setAttribute("y", String(height - 5));
+  labelRight.setAttribute("text-anchor", "end");
+  labelRight.setAttribute("fill", "currentColor");
+  labelRight.setAttribute("fill-opacity", "0.65");
+  labelRight.setAttribute("font-size", "10");
+  labelRight.textContent = coords.length > 1 ? coords[coords.length - 1].date : "";
+
+  const labelMetric = document.createElementNS(ns, "text");
+  labelMetric.setAttribute("x", String(padX));
+  labelMetric.setAttribute("y", "12");
+  labelMetric.setAttribute("fill", "currentColor");
+  labelMetric.setAttribute("fill-opacity", "0.75");
+  labelMetric.setAttribute("font-size", "10");
+  labelMetric.textContent = `${points[0].metric} (kg) · máx ${maxVal}`;
+
+  svg.append(labelLeft, labelRight, labelMetric);
+  container.append(svg);
+}
+
+function renderProgressionPanel() {
+  const panel = document.getElementById("progression-analytics-panel");
+  const core = getProgressionCoreApi();
+  if (!panel || !core || typeof core.buildProgressionSummary !== "function") return;
+
+  const selectEl = document.getElementById("progression-exercise-select");
+  const searchEl = document.getElementById("progression-exercise-search");
+  const emptyEl = document.getElementById("progression-empty-state");
+  const detailEl = document.getElementById("progression-detail-content");
+  const badgeEl = document.getElementById("progression-trend-badge");
+  const metaEl = document.getElementById("progression-exercise-meta");
+  const kpiWeight = document.getElementById("progression-kpi-weight");
+  const kpiWeightDate = document.getElementById("progression-kpi-weight-date");
+  const kpiE1rm = document.getElementById("progression-kpi-e1rm");
+  const kpiE1rmDate = document.getElementById("progression-kpi-e1rm-date");
+  const kpiVol = document.getElementById("progression-kpi-volume");
+  const kpiVolDate = document.getElementById("progression-kpi-volume-date");
+  const chartEl = document.getElementById("progression-chart-container");
+  const listEl = document.getElementById("progression-sessions-list");
+
+  const showDuo = typeof isDuoUIVisible === "function" ? isDuoUIVisible() : false;
+  const activeProgSlot = showDuo && whoTrainsToday === "alma" ? "alma" : "facu";
+  const summary = core.buildProgressionSummary(trainingHistory, {
+    slot: activeProgSlot,
+    catalogExercises: typeof CatalogCore !== "undefined" ? CatalogCore.BASE_EXERCISES : [],
+    customExercises: Array.isArray(customExercisesCache) ? customExercisesCache : [],
+    routines: Array.isArray(routinesList) ? routinesList : [],
+    routineData: Array.isArray(routineData) ? routineData : [],
+  });
+
+  if (searchEl && searchEl.value !== progressionSearchQuery) {
+    searchEl.value = progressionSearchQuery;
+  }
+
+  const q = String(progressionSearchQuery || "").trim().toLowerCase();
+  const filtered = q
+    ? summary.exercises.filter((ex) => String(ex.name || "").toLowerCase().includes(q) || String(ex.exerciseId || "").toLowerCase().includes(q))
+    : summary.exercises;
+
+  if (selectEl) {
+    selectEl.replaceChildren();
+    for (const ex of filtered) {
+      const opt = document.createElement("option");
+      opt.value = ex.exerciseId;
+      opt.textContent = ex.isDeletedCustom ? `${ex.name} (histórico)` : ex.name;
+      selectEl.append(opt);
+    }
+    selectEl.disabled = filtered.length === 0;
+  }
+
+  if (!summary.hasData || filtered.length === 0) {
+    if (emptyEl) emptyEl.classList.remove("hidden");
+    if (detailEl) detailEl.classList.add("hidden");
+    if (badgeEl) badgeEl.classList.add("hidden");
+    return;
+  }
+
+  if (!selectedProgressionExerciseId || !filtered.some((ex) => ex.exerciseId === selectedProgressionExerciseId)) {
+    selectedProgressionExerciseId = filtered[0].exerciseId;
+  }
+  if (selectEl) selectEl.value = selectedProgressionExerciseId;
+
+  const active = filtered.find((ex) => ex.exerciseId === selectedProgressionExerciseId) || filtered[0];
+  if (emptyEl) emptyEl.classList.add("hidden");
+  if (detailEl) detailEl.classList.remove("hidden");
+
+  if (metaEl) {
+    const parts = [`${active.sessions.length} ${active.sessions.length === 1 ? "sesión" : "sesiones"}`];
+    if (active.isDeletedCustom) parts.push("Ejercicio personalizado eliminado (conservado desde historial)");
+    else if (active.isCustom) parts.push("Ejercicio personalizado");
+    metaEl.textContent = parts.join(" · ");
+  }
+
+  if (badgeEl) {
+    badgeEl.classList.remove("hidden");
+    const d = active.trend.direction;
+    if (d === "up") badgeEl.textContent = `Tendencia: +${active.trend.e1rmDelta !== null ? active.trend.e1rmDelta : active.trend.weightDelta} kg`;
+    else if (d === "down") badgeEl.textContent = `Tendencia: ${active.trend.e1rmDelta !== null ? active.trend.e1rmDelta : active.trend.weightDelta} kg`;
+    else if (d === "flat") badgeEl.textContent = "Tendencia: estable";
+    else badgeEl.textContent = "Primera sesión registrada";
+  }
+
+  if (kpiWeight) kpiWeight.textContent = active.prs.bestWeight ? `${active.prs.bestWeight.value} kg` : "—";
+  if (kpiWeightDate) kpiWeightDate.textContent = active.prs.bestWeight ? active.prs.bestWeight.date : "";
+
+  if (kpiE1rm) kpiE1rm.textContent = active.prs.bestEstimated1RM ? `${active.prs.bestEstimated1RM.value} kg` : "No aplicable";
+  if (kpiE1rmDate) kpiE1rmDate.textContent = active.prs.bestEstimated1RM ? `${active.prs.bestEstimated1RM.date} · estimado` : "Solo 1–12 reps con carga";
+
+  if (kpiVol) kpiVol.textContent = active.prs.bestVolume ? `${active.prs.bestVolume.value} kg` : "—";
+  if (kpiVolDate) kpiVolDate.textContent = active.prs.bestVolume ? active.prs.bestVolume.date : "";
+
+  if (chartEl) renderProgressionChartSvg(chartEl, active.sessions);
+
+  if (listEl) {
+    listEl.replaceChildren();
+    for (const s of [...active.sessions].reverse()) {
+      const li = document.createElement("li");
+      li.className = "prog-session-row";
+      const dateSpan = document.createElement("span");
+      dateSpan.className = "font-mono text-[var(--text-main)] font-semibold";
+      dateSpan.textContent = s.date;
+      const metricsSpan = document.createElement("span");
+      metricsSpan.className = "text-[var(--text-secondary)] font-mono";
+      const e1rmTxt = s.bestEstimated1RM !== null ? ` · 1RM est. ${s.bestEstimated1RM} kg` : "";
+      const volTxt = s.totalVolume > 0 ? ` · vol ${s.totalVolume} kg` : "";
+      metricsSpan.textContent = `${s.setCount} ${s.setCount === 1 ? "serie" : "series"} · máx ${s.bestWeight} kg${e1rmTxt}${volTxt}`;
+      li.append(dateSpan, metricsSpan);
+      listEl.append(li);
+    }
+  }
+}
+
+window.renderProgressionPanel = renderProgressionPanel;
+
+onReady(() => {
+  const selectEl = document.getElementById("progression-exercise-select");
+  if (selectEl) {
+    selectEl.addEventListener("change", (e) => {
+      selectedProgressionExerciseId = e.target.value || "";
+      renderProgressionPanel();
+    });
+  }
+  const searchEl = document.getElementById("progression-exercise-search");
+  if (searchEl) {
+    searchEl.addEventListener("input", (e) => {
+      progressionSearchQuery = e.target.value || "";
+      renderProgressionPanel();
+    });
+  }
+});
+
 function renderCharts() {
+  if (typeof renderProgressionPanel === "function") {
+    ensureProgressionCustomExercisesLoaded();
+    renderProgressionPanel();
+  }
   const container = document.getElementById("charts-container");
   container.innerHTML = "";
 
@@ -6103,10 +6372,13 @@ function snapshotWorkoutSet(entry, key, slot) {
   if (!exercise) return;
   entry.routineId ||= activeRoutineId;
   entry.exerciseSnapshots ||= {};
+  const rawSnapReps = setReps?.[key]?.[slot];
   (entry.exerciseSnapshots[slot] ||= {})[key] = {
     exerciseId: exercise.exerciseId ?? null,
     exerciseName: exercise.exerciseName || exercise.name,
     routineId: activeRoutineId,
+    reps: rawSnapReps !== undefined && rawSnapReps !== null && String(rawSnapReps).trim() !== "" ? rawSnapReps : null,
+    equipment: exercise.equipment ?? null,
   };
 }
 
@@ -8550,6 +8822,7 @@ async function fetchWeather(lat, lon, elements) {
 }
 
 function updateWeatherUI(tempText, elements) {
+  if (!elements) return;
   // Actualizar Header
   if (elements.headerTemp) elements.headerTemp.textContent = tempText;
   if (elements.headerContainer) {
@@ -9030,6 +9303,8 @@ async function loadCustomExercises(panel) {
     const data = await routineApi("/api/exercises/custom");
     if (!activeWorkbench(panel)) return;
     panel.custom = Array.isArray(data.exercises) ? data.exercises : [];
+    customExercisesCache = panel.custom;
+    customExercisesCacheLoaded = true;
     panel.customLoaded = true;
   } catch (error) {
     if (activeWorkbench(panel)) panel.message = error.message;
@@ -13374,6 +13649,40 @@ function clearLocalAccountState() {
   if (typeof aiRoutineProvider !== "undefined") aiRoutineProvider = "";
   if (typeof aiRoutineLoading !== "undefined") aiRoutineLoading = false;
   if (typeof resetAiRoutineGenerator === "function") resetAiRoutineGenerator();
+  if (typeof selectedProgressionExerciseId !== "undefined") selectedProgressionExerciseId = "";
+  if (typeof progressionSearchQuery !== "undefined") progressionSearchQuery = "";
+  if (typeof customExercisesCache !== "undefined") customExercisesCache = [];
+  if (typeof customExercisesCacheLoaded !== "undefined") customExercisesCacheLoaded = false;
+  if (typeof customExercisesCacheLoading !== "undefined") customExercisesCacheLoading = false;
+  const progSearch = document.getElementById("progression-exercise-search");
+  if (progSearch) progSearch.value = "";
+  const progSelect = document.getElementById("progression-exercise-select");
+  if (progSelect) progSelect.replaceChildren();
+  const progDetail = document.getElementById("progression-detail-content");
+  if (progDetail) progDetail.classList.add("hidden");
+  const progEmpty = document.getElementById("progression-empty-state");
+  if (progEmpty) progEmpty.classList.remove("hidden");
+  const progBadge = document.getElementById("progression-trend-badge");
+  if (progBadge) {
+    progBadge.textContent = "";
+    progBadge.classList.add("hidden");
+  }
+  for (const id of [
+    "progression-exercise-meta",
+    "progression-kpi-weight",
+    "progression-kpi-weight-date",
+    "progression-kpi-e1rm",
+    "progression-kpi-e1rm-date",
+    "progression-kpi-volume",
+    "progression-kpi-volume-date",
+  ]) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = "";
+  }
+  for (const id of ["progression-chart-container", "progression-sessions-list"]) {
+    const el = document.getElementById(id);
+    if (el) el.replaceChildren();
+  }
 
   routinesList = [];
   routineData = [];

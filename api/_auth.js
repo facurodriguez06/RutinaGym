@@ -275,12 +275,21 @@ async function verifyRequestAuth(reqOrRequest, { env, fetchImpl, requireAuth = f
       const rows = await profileRes.json().catch(() => null);
       const rawProfile = Array.isArray(rows) ? rows[0] : rows;
       if (rawProfile && typeof rawProfile === "object") {
-        if (String(rawProfile.status || "").trim().toLowerCase() === "suspended") {
+        const normalizedStatus = String(rawProfile.status || "").trim().toLowerCase();
+        if (normalizedStatus === "suspended") {
           return {
             ok: false,
             status: 403,
             errorCode: "ACCOUNT_SUSPENDED",
             error: "Tu cuenta fue suspendida.",
+          };
+        }
+        if (normalizedStatus && normalizedStatus !== "active") {
+          return {
+            ok: false,
+            status: 403,
+            errorCode: "ACCOUNT_INACTIVE",
+            error: "Tu cuenta no está activa.",
           };
         }
         normalizedProfile = AuthCore.normalizeUserProfile({
