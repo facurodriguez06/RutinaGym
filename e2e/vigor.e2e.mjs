@@ -728,6 +728,57 @@ test("Flow 8 (Phase 7): Capacitor native routes all /api/* to __CLOUD_API_URL__ 
     innerWidth: window.innerWidth,
   }));
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth + 1);
+
+  // Verify Android hardware Back button handler: z-index priority -> minimized timer never traps -> confirm-modal -> secondary view -> exit
+  const backSeq = await page.evaluate(async () => {
+    window.openAccountSettingsModal();
+    const rescue = document.getElementById("rescue-modal");
+    rescue?.classList.remove("hidden");
+    const stepRescueFirst = window.__vigorHandleAndroidBack();
+    await new Promise((r) => setTimeout(r, 350)); // closeRescueModal fades out for 300ms
+    const rescueClosed = rescue?.classList.contains("hidden");
+    const accountStillOpen = !document.getElementById("account-settings-modal")?.classList.contains("hidden");
+
+    const stepAccount = window.__vigorHandleAndroidBack();
+    const modalClosed = document.getElementById("account-settings-modal")?.classList.contains("hidden");
+
+    // Minimized rest timer (#timer-modal visible, #timer-full hidden, stale dataset.minimized="false") must NOT trap Back
+    const tm = document.getElementById("timer-modal");
+    const tf = document.getElementById("timer-full");
+    tm?.classList.remove("hidden");
+    tf?.classList.add("hidden");
+    if (tm) tm.dataset.minimized = "false";
+
+    window.navigateTo("stats");
+    const stepFromStatsWithMiniTimer = window.__vigorHandleAndroidBack();
+    const backOnRoutine = !document.getElementById("routine-view")?.classList.contains("hidden");
+    const stepExitWithMiniTimer = window.__vigorHandleAndroidBack();
+
+    tm?.classList.add("hidden");
+    tf?.classList.remove("hidden");
+
+    return {
+      stepRescueFirst,
+      rescueClosed,
+      accountStillOpen,
+      stepAccount,
+      modalClosed,
+      stepFromStatsWithMiniTimer,
+      backOnRoutine,
+      stepExitWithMiniTimer,
+    };
+  });
+  expect(backSeq).toEqual({
+    stepRescueFirst: "handled",
+    rescueClosed: true,
+    accountStillOpen: true,
+    stepAccount: "handled",
+    modalClosed: true,
+    stepFromStatsWithMiniTimer: "handled",
+    backOnRoutine: true,
+    stepExitWithMiniTimer: "exit",
+  });
+
   expect(pageErrors).toEqual([]);
   expect(notFoundAssets).toEqual([]);
 });

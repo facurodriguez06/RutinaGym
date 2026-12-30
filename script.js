@@ -15557,6 +15557,95 @@ window.shouldPresentOnboarding = shouldPresentOnboarding;
 window.isLegacyCompatibilityMode = isLegacyCompatibilityMode;
 window.isDuoUIVisible = isDuoUIVisible;
 
+window.__vigorHandleAndroidBack = function handleAndroidBack() {
+  // 1. Open native <dialog> elements (e.g. #routine-workbench)
+  const openDialogs = document.querySelectorAll("dialog[open]");
+  if (openDialogs.length > 0) {
+    const topDialog = openDialogs[openDialogs.length - 1];
+    if (typeof topDialog.close === "function") topDialog.close();
+    return "handled";
+  }
+
+  // 2. Open navigation sidebar drawer
+  const sidebarEl = document.getElementById("sidebar");
+  if (sidebarEl && !sidebarEl.classList.contains("-translate-x-full") && typeof toggleSidebar === "function") {
+    toggleSidebar();
+    return "handled";
+  }
+
+  // 3. Visible modals/overlays ordered by descending z-index
+  const modalStack = [
+    ["rescue-modal", () => typeof closeRescueModal === "function" && closeRescueModal()],
+    ["privacy-policy-modal", () => typeof closePrivacyPolicyModal === "function" && closePrivacyPolicyModal()],
+    ["account-settings-modal", () => typeof closeAccountSettingsModal === "function" && closeAccountSettingsModal()],
+    ["onboarding-modal", () => typeof closeOnboardingModal === "function" && closeOnboardingModal()],
+    ["image-modal", () => typeof closeImageModal === "function" && closeImageModal()],
+    ["auth-screen", () => {
+      const closeBtn = document.getElementById("btn-auth-close");
+      if (closeBtn && !closeBtn.classList.contains("hidden") && typeof closeAuthScreen === "function") {
+        closeAuthScreen();
+        return true;
+      }
+      return false;
+    }],
+    ["story-photo-modal", () => typeof closeStoryPhotoModal === "function" && closeStoryPhotoModal()],
+    ["achievement-modal", () => typeof closeAchievementModal === "function" && closeAchievementModal()],
+    ["workout-summary-modal", () => typeof closeWorkoutSummaryModal === "function" && closeWorkoutSummaryModal()],
+    ["shop-modal", () => typeof closeShopModal === "function" && closeShopModal()],
+    ["profile-modal", () => typeof closeProfileModal === "function" && closeProfileModal()],
+    ["routines-manager-modal", () => typeof closeRoutinesManagerModal === "function" && closeRoutinesManagerModal()],
+    ["muscle-map-modal", () => typeof closeMuscleMapModal === "function" && closeMuscleMapModal()],
+    ["calculator-modal", () => typeof closeCalculatorModal === "function" && closeCalculatorModal()],
+    ["history-details-modal", () => typeof closeHistoryDetailsModal === "function" && closeHistoryDetailsModal()],
+    ["food-scanner-modal", () => typeof closeFoodScannerModal === "function" && closeFoodScannerModal()],
+    ["permission-modal", () => typeof closePermissionModal === "function" && closePermissionModal()],
+    ["confirm-modal", () => {
+      if (typeof hideConfirmModal === "function") {
+        hideConfirmModal();
+      } else {
+        const el = document.getElementById("confirm-modal");
+        if (el) {
+          el.classList.add("hidden");
+          el.classList.remove("flex");
+        }
+      }
+    }],
+    ["day-modal", () => typeof closeDayModal === "function" && closeDayModal()],
+  ];
+
+  for (const [id, closeFn] of modalStack) {
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains("hidden")) {
+      const outcome = closeFn();
+      if (outcome !== false) return "handled";
+    }
+  }
+
+  // 4. Full-screen rest timer modal -> check #timer-full visibility (never trap when minimized!)
+  const timerModal = document.getElementById("timer-modal");
+  const timerFull = document.getElementById("timer-full");
+  if (
+    timerModal &&
+    !timerModal.classList.contains("hidden") &&
+    timerFull &&
+    !timerFull.classList.contains("hidden")
+  ) {
+    const minBtn = document.getElementById("timer-minimize-btn");
+    if (minBtn) {
+      minBtn.click();
+      return "handled";
+    }
+  }
+
+  // 5. Return from secondary view to routine before exiting
+  if (typeof currentView !== "undefined" && currentView && currentView !== "routine" && typeof navigateTo === "function") {
+    navigateTo("routine");
+    return "handled";
+  }
+
+  return "exit";
+};
+
 onReady(() => {
   authSession = getStoredAuthSession();
   authUser = authSession?.user || null;
