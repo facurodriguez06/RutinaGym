@@ -32,13 +32,14 @@ function extractElementById(html, id) {
 }
 
 test("project entry files exist", () => {
-  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "admin-core.js", "duo-core.js", "progression-core.js", "ai-routine-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
+  for (const file of ["index.html", "privacy.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "admin-core.js", "duo-core.js", "progression-core.js", "ai-routine-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `Expected ${file} to exist`);
   }
 });
 
 test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are copied by build.js, cached in sw.js, and loaded before script.js in index.html", () => {
   const buildJs = readFile("build.js");
+  assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]privacy\.html['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]auth-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]admin-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]duo-core\.js['"]/);
@@ -51,7 +52,8 @@ test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are c
   assert.match(buildJs, /__AUTH_REQUIRED__/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v41["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v42["']/);
+  assert.match(swJs, /['"]\.\/privacy\.html['"]/);
   assert.match(swJs, /['"]\.\/auth-core\.js['"]/);
   assert.match(swJs, /['"]\.\/admin-core\.js['"]/);
   assert.match(swJs, /['"]\.\/duo-core\.js['"]/);
@@ -266,6 +268,30 @@ test("index.html renders flat-precision auth screen, Spanish privacy policy moda
   const cleanSurfaces = `${authScreen}\n${privacyModal}\n${accountModal}\n${viewNutrition}\n${scannerModal}`;
   assert.equal(/\p{Extended_Pictographic}/u.test(cleanSurfaces), false, "Auth, privacy, account, and nutrition UI markup must contain zero emojis");
   assert.equal(/bg-gradient/i.test(cleanSurfaces), false, "Auth, privacy, account, and nutrition UI markup must contain zero bg-gradient classes");
+});
+
+test("privacy.html is standalone, factual, clean, and linked from auth screen and account settings modal", () => {
+  const privacyHtml = readFile("privacy.html");
+  const indexHtml = readFile("index.html");
+
+  assert.ok(privacyHtml.includes("Alfa Digital"), "privacy.html must identify Alfa Digital");
+  assert.ok(privacyHtml.includes("alfa.digital.arg@gmail.com"), "privacy.html must include contact email");
+  assert.ok(privacyHtml.includes("30 de diciembre de 2026"), "privacy.html must include confirmed update date");
+  assert.match(privacyHtml, /id=["']eliminacion-de-datos["']/);
+  assert.match(privacyHtml, /href=["']\.\/index\.html["']/);
+  assert.equal(/\p{Extended_Pictographic}/u.test(privacyHtml), false, "privacy.html must contain zero emojis");
+  assert.equal(/bg-gradient|linear-gradient/i.test(privacyHtml), false, "privacy.html must contain zero gradients");
+  assert.equal(/\[[^\]\n]{1,60}\]/.test(privacyHtml), false, "privacy.html must contain zero bracket placeholders");
+  assert.equal(/<script\s[^>]*src=/i.test(privacyHtml), false, "privacy.html must not load external scripts");
+  assert.equal(/<link\s[^>]*href=["']https?:\/\//i.test(privacyHtml), false, "privacy.html must not load external stylesheets or fonts");
+  assert.equal(/fonts\.googleapis\.com/i.test(privacyHtml.split("</head>")[0]), false, "privacy.html must not load Google Fonts in <head>");
+
+  const authScreen = extractElementById(indexHtml, "auth-screen");
+  const accountModal = extractElementById(indexHtml, "account-settings-modal");
+  const privacyModal = extractElementById(indexHtml, "privacy-policy-modal");
+  assert.match(authScreen, /href=["']\.\/privacy\.html["']/);
+  assert.match(accountModal, /href=["']\.\/privacy\.html["']/);
+  assert.match(privacyModal, /href=["']\.\/privacy\.html#eliminacion-de-datos["']/);
 });
 
 test("script.js wires AuthCore, invite registration, account deletion, bearer headers on /api/* calls, and storage sanitization", () => {
