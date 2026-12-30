@@ -180,6 +180,27 @@ async function updateGenerationSlot({ supabaseUrl, serviceKey, userId, id, statu
   }
 }
 
+function logAiProviderFailure({ provider, mode, reason, status = null }, logger = console) {
+  if (!logger || typeof logger.warn !== "function") return;
+  const safeMeta = {
+    provider: provider === "openrouter" ? "openrouter" : "gemini",
+    mode: mode === "refine" ? "refine" : "generate",
+    reason: typeof reason === "string" ? reason : "unknown",
+    status: Number.isInteger(status) ? status : null,
+  };
+  logger.warn("[ai-routine] provider_failure", JSON.stringify(safeMeta));
+}
+
+function classifyNormalizationFailure(text) {
+  const cleaned = String(text || "").trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "").trim();
+  try {
+    JSON.parse(cleaned);
+    return "schema_invalid";
+  } catch (_) {
+    return "invalid_json";
+  }
+}
+
 async function callGeminiText({ fetchImpl, apiKey, model, prompt, timeoutMs }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const controller = new AbortController();
@@ -200,13 +221,20 @@ async function callGeminiText({ fetchImpl, apiKey, model, prompt, timeoutMs }) {
         },
       }),
     });
-    if (!res || !res.ok) return { ok: false, reason: "HTTP_ERROR" };
+    if (!res || !res.ok) {
+      return { ok: false, reason: "http_error", status: Number.isInteger(res?.status) ? res.status : null };
+    }
     const payload = await res.json().catch(() => null);
     const parts = payload?.candidates?.[0]?.content?.parts;
     const text = Array.isArray(parts)
       ? parts.map((p) => (typeof p?.text === "string" ? p.text : "")).join("\n").trim()
       : "";
-    return text ? { ok: true, text } : { ok: false, reason: "EMPTY_RESPONSE" };
+    return text
+      ? { ok: true, text, status: res.status }
+      : { ok: false, reason: "empty_response", status: Number.isInteger(res?.status) ? res.status : null };
+  } catch (err) {
+    const isTimeout = err?.name === "AbortError" || controller.signal.aborted;
+    return { ok: false, reason: isTimeout ? "timeout" : "network_error", status: null };
   } finally {
     clearTimeout(timer);
   }
@@ -229,7 +257,9 @@ async function callOpenRouterText({ fetchImpl, apiKey, model, prompt, timeoutMs 
         messages: [{ role: "user", content: prompt }],
       }),
     });
-    if (!res || !res.ok) return { ok: false, reason: "HTTP_ERROR" };
+    if (!res || !res.ok) {
+      return { ok: false, reason: "http_error", status: Number.isInteger(res?.status) ? res.status : null };
+    }
     const payload = await res.json().catch(() => null);
     const rawContent = payload?.choices?.[0]?.message?.content;
     const text = typeof rawContent === "string"
@@ -237,13 +267,18 @@ async function callOpenRouterText({ fetchImpl, apiKey, model, prompt, timeoutMs 
       : Array.isArray(rawContent)
         ? rawContent.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\n").trim()
         : "";
-    return text ? { ok: true, text } : { ok: false, reason: "EMPTY_RESPONSE" };
+    return text
+      ? { ok: true, text, status: res.status }
+      : { ok: false, reason: "empty_response", status: Number.isInteger(res?.status) ? res.status : null };
+  } catch (err) {
+    const isTimeout = err?.name === "AbortError" || controller.signal.aborted;
+    return { ok: false, reason: isTimeout ? "timeout" : "network_error", status: null };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function executeGenerateRoutine(request, { env, fetchImpl, authImpl, readBody, timeoutMs = FETCH_TIMEOUT_MS }) {
+async function executeGenerateRoutine(request, { env, fetchImpl, authImpl, readBody, timeoutMs = FETCH_TIMEOUT_MS, logger = console }) {
   const method = (request.method || "GET").toUpperCase();
   if (method === "OPTIONS") return result(204, null);
   if (method !== "POST") return result(405, { error: "Método no permitido" });
@@ -345,11 +380,29 @@ async function executeGenerateRoutine(request, { env, fetchImpl, authImpl, readB
           });
           return result(200, { routine: normalized.data, provider: "gemini" });
         }
+        logAiProviderFailure({
+          provider: "gemini",
+          mode: validated.value.mode,
+          reason: classifyNormalizationFailure(geminiRes.text),
+          status: geminiRes.status,
+        }, logger);
         lastErrorCode = normalized.errorCode;
         lastErrorMsg = normalized.error;
+      } else {
+        logAiProviderFailure({
+          provider: "gemini",
+          mode: validated.value.mode,
+          reason: geminiRes.reason,
+          status: geminiRes.status,
+        }, logger);
       }
     } catch (_) {
-      // Fall through to OpenRouter if configured.
+      logAiProviderFailure({
+        provider: "gemini",
+        mode: validated.value.mode,
+        reason: "network_error",
+        status: null,
+      }, logger);
     }
   }
 
@@ -376,11 +429,29 @@ async function executeGenerateRoutine(request, { env, fetchImpl, authImpl, readB
           });
           return result(200, { routine: normalized.data, provider: "openrouter" });
         }
+        logAiProviderFailure({
+          provider: "openrouter",
+          mode: validated.value.mode,
+          reason: classifyNormalizationFailure(orRes.text),
+          status: orRes.status,
+        }, logger);
         lastErrorCode = normalized.errorCode;
         lastErrorMsg = normalized.error;
+      } else {
+        logAiProviderFailure({
+          provider: "openrouter",
+          mode: validated.value.mode,
+          reason: orRes.reason,
+          status: orRes.status,
+        }, logger);
       }
     } catch (_) {
-      // Refund slot and return 502 below.
+      logAiProviderFailure({
+        provider: "openrouter",
+        mode: validated.value.mode,
+        reason: "network_error",
+        status: null,
+      }, logger);
     }
   }
 

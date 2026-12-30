@@ -1192,3 +1192,64 @@ html:not(.dark) #ai-routine-error {
   background-color: var(--bg-panel-alt);
   font-size: 0.75rem;
 }
+
+/* ==========================================================================
+   ADMIN PANEL (FLAT PRECISION)
+   ========================================================================== */
+.admin-tab-btn {
+  color: var(--text-dim);
+  background-color: transparent;
+}
+
+.admin-tab-btn.active {
+  background-color: var(--bg-panel-alt);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+}
+
+.admin-input:focus {
+  border-color: var(--accent-vigor);
+}
+
+.admin-row-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel-alt);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  font-size: 0.65rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-dim);
+  background-color: var(--bg-panel);
+}
+
+.admin-badge-active {
+  color: var(--accent-vigor);
+  border-color: var(--accent-vigor);
+}
+
+.admin-badge-danger {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.admin-badge-warn {
+  color: var(--text-amber);
+  border-color: rgba(245, 158, 11, 0.45);
+}

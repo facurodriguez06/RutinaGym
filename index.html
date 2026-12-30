@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=17">
+    <link rel="stylesheet" href="styles.css?v=18">
 
     <style>
         /* Hide Number Input Spinners */
@@ -143,6 +143,11 @@
                     class="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white transition-all group">
                     <i data-lucide="user-cog" class="w-5 h-5 group-hover:text-pink-400 transition-colors"></i>
                     <span class="font-medium">Perfil</span>
+                </button>
+                <button type="button" id="sidebar-admin-btn" onclick="navigateTo('admin')"
+                    class="hidden w-full flex items-center gap-3 px-4 py-3 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white transition-all group">
+                    <i data-lucide="shield" class="w-5 h-5 group-hover:text-emerald-400 transition-colors"></i>
+                    <span class="font-medium">Panel Admin</span>
                 </button>
             </nav>
 
@@ -1170,6 +1175,153 @@
                     <span id="nutrition-meal-count" class="text-xs font-mono tabular-nums text-[var(--text-dim)]">0 registros</span>
                 </div>
                 <div id="nutrition-meals-list" class="space-y-3"></div>
+            </div>
+        </section>
+
+        <!-- Admin Panel View -->
+        <section id="view-admin" class="hidden animate-fade-in pb-24 md:pb-8 shrink-0 space-y-5">
+            <div class="glass-panel rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] flex items-center justify-center text-[var(--accent-vigor)] shrink-0">
+                        <i data-lucide="shield" class="w-5 h-5"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <h2 class="text-lg font-bold text-[var(--text-main)] leading-tight">Panel Admin</h2>
+                        <p class="text-xs text-[var(--text-dim)]">Códigos de invitación y estado operativo de cuentas</p>
+                    </div>
+                </div>
+                <button type="button" id="btn-admin-refresh" onclick="loadAdminPanelData()"
+                    class="px-3.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center gap-1.5 shrink-0 transition-colors">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    <span>Actualizar</span>
+                </button>
+            </div>
+
+            <div id="admin-panel-error" class="hidden p-3.5 rounded-xl border border-red-500/40 bg-red-500/10 text-xs text-red-400"></div>
+
+            <!-- Tabs -->
+            <div class="grid grid-cols-2 gap-2 p-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel)]">
+                <button type="button" id="admin-tab-invites" onclick="switchAdminTab('invites')"
+                    class="admin-tab-btn active py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors">
+                    <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+                    <span>Códigos</span>
+                </button>
+                <button type="button" id="admin-tab-users" onclick="switchAdminTab('users')"
+                    class="admin-tab-btn py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-2 transition-colors">
+                    <i data-lucide="users" class="w-3.5 h-3.5"></i>
+                    <span>Cuentas</span>
+                </button>
+            </div>
+
+            <!-- Invite Codes Tab -->
+            <div id="admin-invites-section" class="space-y-4">
+                <form id="admin-create-invite-form" onsubmit="submitCreateAdminInvites(event)"
+                    class="glass-panel rounded-xl p-5 space-y-4">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-sm font-bold text-[var(--text-main)]">Generar códigos de invitación</h3>
+                        <span class="text-[11px] font-mono text-[var(--text-dim)]">máx. 20 por lote</span>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="space-y-1">
+                            <label for="admin-invite-label" class="block text-xs font-semibold text-[var(--text-secondary)]">Etiqueta (opcional)</label>
+                            <input type="text" id="admin-invite-label" maxlength="80" placeholder="Ej. Grupo beta enero"
+                                class="admin-input w-full px-3 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs text-[var(--text-main)] outline-none">
+                        </div>
+                        <div class="grid grid-cols-3 gap-2">
+                            <div class="space-y-1 min-w-0">
+                                <label for="admin-invite-count" class="block text-xs font-semibold text-[var(--text-secondary)] truncate">Cant.</label>
+                                <input type="number" id="admin-invite-count" min="1" max="20" value="1" required
+                                    class="admin-input w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-mono text-[var(--text-main)] outline-none">
+                            </div>
+                            <div class="space-y-1 min-w-0">
+                                <label for="admin-invite-max-uses" class="block text-xs font-semibold text-[var(--text-secondary)] truncate">Usos</label>
+                                <input type="number" id="admin-invite-max-uses" min="1" max="1000" value="1" required
+                                    class="admin-input w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-mono text-[var(--text-main)] outline-none">
+                            </div>
+                            <div class="space-y-1 min-w-0">
+                                <label for="admin-invite-days" class="block text-xs font-semibold text-[var(--text-secondary)] truncate">Días</label>
+                                <input type="number" id="admin-invite-days" min="1" max="365" placeholder="∞"
+                                    class="admin-input w-full px-2.5 py-2 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs font-mono text-[var(--text-main)] outline-none">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button type="submit" id="btn-admin-create-invites"
+                            class="px-4 py-2 rounded-lg vigor-accent-btn text-white text-xs font-semibold flex items-center gap-1.5">
+                            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                            <span>Generar código(s)</span>
+                        </button>
+                    </div>
+                </form>
+
+                <div id="admin-created-codes-box" class="hidden glass-panel rounded-xl p-4 space-y-2.5 border border-[var(--accent-vigor)]">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-[var(--text-main)]">Códigos recién creados</span>
+                        <button type="button" onclick="copyAllAdminCreatedCodes()"
+                            class="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[11px] font-semibold text-[var(--text-main)] flex items-center gap-1">
+                            <i data-lucide="copy" class="w-3 h-3"></i>
+                            <span>Copiar todos</span>
+                        </button>
+                    </div>
+                    <div id="admin-created-codes-list" class="flex flex-wrap gap-2"></div>
+                </div>
+
+                <div class="glass-panel rounded-xl p-5 space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <h3 class="text-sm font-bold text-[var(--text-main)]">Listado de códigos</h3>
+                        <div class="flex items-center gap-2 min-w-0">
+                            <input type="search" id="admin-invite-search" oninput="renderAdminInvitesList()" placeholder="Buscar código o etiqueta"
+                                class="admin-input flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs text-[var(--text-main)] outline-none">
+                            <select id="admin-invite-status-filter" onchange="renderAdminInvitesList()"
+                                class="admin-input px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs text-[var(--text-main)] outline-none shrink-0">
+                                <option value="all">Todos</option>
+                                <option value="active">Activos</option>
+                                <option value="revoked">Revocados</option>
+                                <option value="expired">Vencidos</option>
+                                <option value="exhausted">Agotados</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="admin-invites-list" class="space-y-2.5"></div>
+                </div>
+            </div>
+
+            <!-- Accounts Tab -->
+            <div id="admin-users-section" class="hidden space-y-4">
+                <div id="admin-user-confirm-box" class="hidden p-4 rounded-xl border border-red-500/40 bg-red-500/10 space-y-3">
+                    <p id="admin-user-confirm-text" class="text-xs text-[var(--text-main)] font-medium"></p>
+                    <div class="flex items-center justify-end gap-2">
+                        <button type="button" onclick="cancelAdminSuspendUser()"
+                            class="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-xs font-semibold text-[var(--text-main)]">
+                            Cancelar
+                        </button>
+                        <button type="button" id="btn-admin-confirm-suspend" onclick="confirmAdminSuspendUser()"
+                            class="px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold">
+                            Confirmar suspensión
+                        </button>
+                    </div>
+                </div>
+
+                <div class="glass-panel rounded-xl p-5 space-y-4">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <h3 class="text-sm font-bold text-[var(--text-main)]">Cuentas registradas</h3>
+                        <div class="flex items-center gap-2 min-w-0">
+                            <input type="search" id="admin-user-search" oninput="renderAdminUsersList()" placeholder="Buscar nombre o ID"
+                                class="admin-input flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs text-[var(--text-main)] outline-none">
+                            <select id="admin-user-status-filter" onchange="renderAdminUsersList()"
+                                class="admin-input px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-xs text-[var(--text-main)] outline-none shrink-0">
+                                <option value="all">Todas</option>
+                                <option value="active">Activas</option>
+                                <option value="pending">Pendientes</option>
+                                <option value="suspended">Suspendidas</option>
+                                <option value="admin">Admins</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div id="admin-users-list" class="space-y-2.5"></div>
+                </div>
             </div>
         </section>
 
@@ -2742,6 +2894,11 @@
                         <span>Iniciar sesión / Registrarme</span>
                     </button>
                 </div>
+                <button type="button" id="account-open-admin-btn" onclick="closeAccountSettingsModal(); navigateTo('admin');"
+                    class="hidden w-full py-2 px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] hover:border-[var(--accent-vigor)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-1.5 transition-colors">
+                    <i data-lucide="shield" class="w-3.5 h-3.5 text-[var(--accent-vigor)]"></i>
+                    <span>Abrir Panel Admin</span>
+                </button>
             </div>
 
             <!-- Theme Mode & Curated Accent Swatches -->
@@ -3077,6 +3234,7 @@
 
     <script src="config.js"></script>
     <script src="auth-core.js"></script>
+    <script src="admin-core.js"></script>
     <script src="duo-core.js"></script>
     <script src="catalog-core.js"></script>
     <script src="routine-builder.js"></script>
