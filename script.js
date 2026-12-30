@@ -2220,7 +2220,9 @@ async function seedCloudIfEmpty() {
 
   if (hasAnyData) return false;
 
-  const res = await fetch("./api/state", {
+  const endpoint = typeof getAuthApiEndpoint === "function" ? getAuthApiEndpoint("/api/state") : null;
+  if (!endpoint) return false;
+  const res = await fetch(endpoint, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -2281,8 +2283,13 @@ async function ensureCloudUserId() {
 async function refreshCloudStatus() {
   const status = document.getElementById("cloud-sync-status");
   if (!status) return null;
+  const endpoint = typeof getAuthApiEndpoint === "function" ? getAuthApiEndpoint("/api/state") : null;
+  if (!endpoint) {
+    status.textContent = "Sin URL de servidor configurada";
+    return { ok: false };
+  }
   try {
-    const test = await fetch(cloudAdapter.stateEndpoint(), {
+    const test = await fetch(endpoint, {
       method: "GET",
       headers: {
         ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
@@ -2298,7 +2305,7 @@ async function refreshCloudStatus() {
       status.textContent = `HTTP ${test.status}: ${text.slice(0, 80)}`;
     }
   } catch {
-    status.textContent = `No se puede conectar a ${cloudAdapter.stateEndpoint()}`;
+    status.textContent = `No se puede conectar a ${endpoint}`;
   }
   return { ok: true };
 }
@@ -7499,9 +7506,18 @@ if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App
   });
 }
 
-// --- SERVICE WORKER REGISTRATION (SILENT BACKGROUND UPDATE, NO FORCED RELOAD) ---
-if ("serviceWorker" in navigator) {
+// --- SERVICE WORKER REGISTRATION (WEB/PWA ONLY — SKIP IN CAPACITOR NATIVE WEBVIEW) ---
+function isNativeCapacitorRuntime() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      window.Capacitor &&
+      typeof window.Capacitor.isNativePlatform === "function" &&
+      window.Capacitor.isNativePlatform(),
+  );
+}
+if ("serviceWorker" in navigator && !isNativeCapacitorRuntime()) {
   window.addEventListener("load", () => {
+    if (isNativeCapacitorRuntime()) return;
     navigator.serviceWorker
       .register("sw.js")
       .then((registration) => {
