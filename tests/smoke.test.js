@@ -51,7 +51,7 @@ test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are c
   assert.match(buildJs, /__AUTH_REQUIRED__/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v39["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v40["']/);
   assert.match(swJs, /['"]\.\/auth-core\.js['"]/);
   assert.match(swJs, /['"]\.\/admin-core\.js['"]/);
   assert.match(swJs, /['"]\.\/duo-core\.js['"]/);

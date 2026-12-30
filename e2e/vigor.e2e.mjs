@@ -574,3 +574,160 @@ test("Flow 7 (Phase 6): admin creates/copies/revokes invite code, approves/suspe
   const unexpectedConsole = diag.consoleErrors.filter((m) => !/404 \(Not Found\)/.test(m));
   expect(unexpectedConsole).toEqual([]);
 });
+
+test("Flow 8 (Phase 7): Capacitor native routes all /api/* to __CLOUD_API_URL__ and skips sw.js registration", async ({ page }) => {
+  const pageErrors = [];
+  const notFoundAssets = [];
+  const remoteApiCalls = [];
+  const localApiCalls = [];
+  const CLOUD_ORIGIN = "https://vigorgym.pages.dev";
+
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("response", (res) => {
+    if (res.status() === 404 && res.url().startsWith(baseUrl) && !new URL(res.url()).pathname.startsWith("/api/")) {
+      notFoundAssets.push(res.url());
+    }
+  });
+
+  await page.route("https://api.open-meteo.com/**", (route) => {
+    route.fulfill({ json: { current_weather: { temperature: 22, weathercode: 0 } } });
+  });
+
+  await page.route("https://mock.supabase.co/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.includes("/rest/v1/profiles")) {
+      return route.fulfill({
+        json: [{
+          id: TEST_UID,
+          display_name: "Nico",
+          role: "admin",
+          status: "active",
+          training_mode: "solo",
+          onboarding_completed: true,
+          theme_mode: "dark",
+          accent_color: "#10b981",
+          weight_unit: "kg",
+        }],
+      });
+    }
+    return route.fulfill({ json: [] });
+  });
+
+  await page.route(`${baseUrl}/api/**`, (route) => {
+    localApiCalls.push(route.request().url());
+    return route.fulfill({ status: 404, json: { error: "Unexpected local /api call" } });
+  });
+
+  await page.route(`${CLOUD_ORIGIN}/api/**`, (route) => {
+    const reqUrl = new URL(route.request().url());
+    remoteApiCalls.push({
+      path: reqUrl.pathname,
+      auth: route.request().headers()["authorization"] || "",
+    });
+    if (reqUrl.pathname === "/api/duo/status") {
+      return route.fulfill({
+        json: { training_mode: "solo", onboarding_completed: true, has_active_link: false, partner: null, pending_invite: null },
+      });
+    }
+    if (reqUrl.pathname === "/api/admin/invite-codes") {
+      return route.fulfill({ json: { invites: [] } });
+    }
+    if (reqUrl.pathname === "/api/admin/users") {
+      return route.fulfill({ json: { users: [] } });
+    }
+    if (reqUrl.pathname === "/api/exercises/custom") {
+      return route.fulfill({ json: { exercises: [] } });
+    }
+    return route.fulfill({ json: { ok: true } });
+  });
+
+  await page.route("**/capacitor.js", (route) => {
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.Capacitor = { isNativePlatform: () => true, getPlatform: () => "android" };`,
+    });
+  });
+
+  await page.route("**/config.js", (route) => {
+    route.fulfill({
+      contentType: "application/javascript",
+      body: `window.__SUPABASE_URL__ = "https://mock.supabase.co"; window.__SUPABASE_ANON_KEY__ = "mock-anon"; window.__CLOUD_API_URL__ = "${CLOUD_ORIGIN}"; window.__AUTH_REQUIRED__ = true;`,
+    });
+  });
+
+  await page.addInitScript(({ uid, token }) => {
+    window.Capacitor = { isNativePlatform: () => true, getPlatform: () => "android" };
+    window.__swRegisterCalls = 0;
+    try {
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: {
+          register: () => {
+            window.__swRegisterCalls += 1;
+            return Promise.resolve({ scope: "/", update: () => Promise.resolve() });
+          },
+          ready: Promise.resolve({ active: null }),
+          controller: null,
+        },
+      });
+    } catch (_) {}
+    const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+    localStorage.setItem(
+      "vigor_auth_session",
+      JSON.stringify({ access_token: token, refresh_token: "e2e-refresh", expires_at: expiresAt, user: { id: uid, email: "e2e@vigor.test" } }),
+    );
+    localStorage.setItem(
+      "vigor_user_profile",
+      JSON.stringify({ id: uid, display_name: "Nico", role: "admin", status: "active", training_mode: "solo", onboarding_completed: true, theme_mode: "dark", accent_color: "#10b981", weight_unit: "kg" }),
+    );
+    localStorage.setItem("gymTheme", "dark");
+    localStorage.setItem("gymActiveUser", "facu");
+    localStorage.setItem("vigor_who_trains_today", "facu");
+  }, { uid: TEST_UID, token: TEST_TOKEN });
+
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(300);
+
+  // Trigger app helpers across auth/state/food/barcode/custom/ai/admin endpoints
+  const resolved = await page.evaluate(async () => {
+    const endpoints = {
+      state: getAuthApiEndpoint("/api/state"),
+      custom: getAuthApiEndpoint("/api/exercises/custom"),
+      generate: getAiRoutineGenerateEndpoint(),
+      analyze: getAnalyzeFoodEndpoint(),
+      barcode: getBarcodeFoodEndpoint(),
+      adminInvites: getAdminApiEndpoint("invite-codes"),
+      adminUsers: getAdminApiEndpoint("users"),
+      duoStatus: getDuoApiEndpoint("/api/duo/status"),
+      register: getAuthApiEndpoint("/api/auth/register-invite"),
+      account: getAuthApiEndpoint("/api/auth/account"),
+    };
+    const hdrs = getApiAuthHeaders();
+    await Promise.all([
+      fetch(endpoints.state, { headers: hdrs }),
+      fetch(endpoints.custom, { headers: hdrs }),
+      fetch(endpoints.adminInvites, { headers: hdrs }),
+      fetch(endpoints.adminUsers, { headers: hdrs }),
+    ]);
+    return { endpoints, swCalls: window.__swRegisterCalls };
+  });
+
+  expect(resolved.swCalls).toBe(0);
+  for (const [name, ep] of Object.entries(resolved.endpoints)) {
+    expect(ep, `${name} must resolve to ${CLOUD_ORIGIN}`).toMatch(new RegExp(`^${CLOUD_ORIGIN.replace(/\./g, "\\.")}/api/`));
+  }
+  expect(localApiCalls).toEqual([]);
+  for (const required of ["/api/state", "/api/exercises/custom", "/api/admin/invite-codes", "/api/admin/users"]) {
+    const hit = remoteApiCalls.find((c) => c.path === required);
+    expect(hit, `Expected remote call to ${required}`).toBeTruthy();
+    expect(hit.auth).toBe(`Bearer ${TEST_TOKEN}`);
+  }
+
+  const overflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth + 1);
+  expect(pageErrors).toEqual([]);
+  expect(notFoundAssets).toEqual([]);
+});

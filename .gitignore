@@ -8,3 +8,9 @@ www/
 .env
 playwright-report/
 test-results/
+*.jks
+*.keystore
+key.properties
+android/local.properties
+*.apk
+*.aab
