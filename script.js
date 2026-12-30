@@ -2664,10 +2664,11 @@ function navigateTo(view) {
     const aiView = document.getElementById("ai-routine-view");
     if (aiView) {
       aiView.classList.remove("hidden");
-      // Only initialize if no existing conversation
-      if (chatMessages.length === 0) {
-        initAIChat();
+      aiView.classList.add("flex");
+      if (typeof renderAiRoutineGeneratorState === "function") {
+        renderAiRoutineGeneratorState();
       }
+      safeCreateIcons();
     }
   }
 
@@ -8708,6 +8709,19 @@ function showRoutineWorkbench(panel) {
   if (!dialog.open) dialog.showModal();
 }
 
+function openRoutineBuilderDraft(draft, { activateOnSave = true } = {}) {
+  if (!draft || typeof draft !== "object") return;
+  showRoutineWorkbench({
+    view: "editor",
+    draft: JSON.parse(JSON.stringify(draft)),
+    readOnly: false,
+    partner: false,
+    origins: null,
+    day: 0,
+    activateOnSave: Boolean(activateOnSave),
+  });
+}
+
 function openRoutineBuilder(id, duplicate = false) {
   const existing = id ? routinesList.find((routine) => routine.id === id) : null;
   if (id && !existing) return;
@@ -9319,9 +9333,244 @@ async function deleteRoutine(id) {
   }
 }
 
-// --- AI ROUTINE GENERATOR CHAT FUNCTIONS ---
+// --- AI ROUTINE GENERATOR (SERVER-BACKED) ---
 
-let chatMessages = [];
+var aiRoutineDraft = null;
+var aiRoutineProvider = "";
+var aiRoutineLoading = false;
+
+function getAiRoutineCoreApi() {
+  return typeof window !== "undefined" && window.AiRoutineCore ? window.AiRoutineCore : null;
+}
+
+function getAiRoutineGenerateEndpoint() {
+  if (typeof getAuthApiEndpoint === "function") {
+    return getAuthApiEndpoint("/api/routines/generate");
+  }
+  const base =
+    typeof window !== "undefined" && typeof window.__CLOUD_API_URL__ === "string"
+      ? window.__CLOUD_API_URL__.replace(/\/+$/, "")
+      : "";
+  return `${base}/api/routines/generate`;
+}
+
+function setAiRoutineError(message) {
+  const el = document.getElementById("ai-routine-error");
+  if (!el) return;
+  const text = String(message || "").trim();
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+}
+
+function setAiRoutineBusy(busy) {
+  aiRoutineLoading = Boolean(busy);
+  const loadingEl = document.getElementById("ai-routine-loading");
+  if (loadingEl) loadingEl.classList.toggle("hidden", !aiRoutineLoading);
+  const genBtn = document.getElementById("btn-generate-ai-routine");
+  const refBtn = document.getElementById("btn-refine-ai-routine");
+  if (genBtn) genBtn.disabled = aiRoutineLoading;
+  if (refBtn) refBtn.disabled = aiRoutineLoading;
+}
+
+function collectAiRoutineFormPayload() {
+  const goal = document.getElementById("ai-goal-select")?.value || "hipertrofia";
+  const level = document.getElementById("ai-level-select")?.value || "intermedio";
+  const daysPerWeek = Number(document.getElementById("ai-days-select")?.value || 3);
+  const sessionMinutes = Number(document.getElementById("ai-minutes-select")?.value || 60);
+  const includeCustomExercises = Boolean(document.getElementById("ai-include-custom")?.checked);
+  const notes = document.getElementById("ai-notes-input")?.value || "";
+  const equipmentInputs = document.querySelectorAll("#ai-equipment-group input[type='checkbox']:checked");
+  const equipment = Array.from(equipmentInputs).map((el) => el.value);
+  return {
+    mode: "generate",
+    goal,
+    level,
+    daysPerWeek,
+    sessionMinutes,
+    equipment,
+    includeCustomExercises,
+    notes,
+  };
+}
+
+function renderAiRoutineGeneratorState() {
+  const preview = document.getElementById("ai-routine-preview");
+  const daysContainer = document.getElementById("ai-preview-days");
+  const nameEl = document.getElementById("ai-preview-name");
+  const rationaleEl = document.getElementById("ai-preview-rationale");
+  const metaEl = document.getElementById("ai-preview-meta");
+  if (!preview || !daysContainer) return;
+
+  if (!aiRoutineDraft || !Array.isArray(aiRoutineDraft.days) || aiRoutineDraft.days.length === 0) {
+    preview.classList.add("hidden");
+    daysContainer.replaceChildren();
+    return;
+  }
+
+  if (nameEl) nameEl.textContent = aiRoutineDraft.name || "Rutina IA";
+  if (rationaleEl) {
+    rationaleEl.textContent = aiRoutineDraft.rationale || "";
+    rationaleEl.classList.toggle("hidden", !aiRoutineDraft.rationale);
+  }
+  if (metaEl) {
+    metaEl.textContent = `${aiRoutineDraft.days.length} días · ${aiRoutineProvider || "IA"}`;
+  }
+
+  daysContainer.replaceChildren();
+  for (const day of aiRoutineDraft.days) {
+    const card = document.createElement("article");
+    card.className = "ai-day-card";
+    const heading = document.createElement("h3");
+    heading.className = "text-sm font-bold text-[var(--text-main)]";
+    heading.textContent = `${day.day} — ${day.title}`;
+    const list = document.createElement("ul");
+    list.className = "space-y-1.5 text-xs text-[var(--text-secondary)]";
+    for (const ex of day.exercises || []) {
+      const li = document.createElement("li");
+      li.className = "flex flex-wrap items-baseline justify-between gap-2 border-t border-[var(--border-strong)]/60 pt-1.5 first:border-t-0 first:pt-0";
+      const label = document.createElement("span");
+      label.className = "font-medium text-[var(--text-main)]";
+      label.textContent = ex.exerciseName || ex.name;
+      const rx = document.createElement("span");
+      rx.className = "font-mono text-[11px] text-[var(--text-dim)]";
+      rx.textContent = `${ex.sets} × ${ex.reps} · ${ex.restSec}s`;
+      li.append(label, rx);
+      list.append(li);
+    }
+    card.append(heading, list);
+    daysContainer.append(card);
+  }
+
+  preview.classList.remove("hidden");
+  safeCreateIcons();
+}
+
+async function requestAiRoutineGeneration(payload) {
+  if (aiRoutineLoading) return;
+  setAiRoutineError("");
+
+  const core = getAiRoutineCoreApi();
+  if (core && typeof core.validateGenerateRequest === "function") {
+    const check = core.validateGenerateRequest(payload);
+    if (!check.ok) {
+      setAiRoutineError(check.error || "Revisá los datos ingresados.");
+      return;
+    }
+  }
+
+  const headers = {
+    "Content-Type": "application/json",
+    ...(typeof getApiAuthHeaders === "function" ? getApiAuthHeaders() : {}),
+  };
+  if (!headers.Authorization) {
+    setAiRoutineError("Iniciá sesión para generar rutinas con IA.");
+    return;
+  }
+
+  setAiRoutineBusy(true);
+  try {
+    const res = await fetch(getAiRoutineGenerateEndpoint(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.routine) {
+      setAiRoutineError(data?.error || `No se pudo generar la rutina (${res.status}).`);
+      return;
+    }
+    aiRoutineDraft = data.routine;
+    aiRoutineProvider = data.provider || "";
+    renderAiRoutineGeneratorState();
+    const refineInput = document.getElementById("ai-refine-input");
+    if (refineInput && payload.mode === "refine") refineInput.value = "";
+    const preview = document.getElementById("ai-routine-preview");
+    if (preview && typeof preview.scrollIntoView === "function") {
+      preview.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  } catch (_) {
+    setAiRoutineError("Error de conexión al generar la rutina. Intentá de nuevo.");
+  } finally {
+    setAiRoutineBusy(false);
+  }
+}
+
+async function submitAiRoutineForm() {
+  await requestAiRoutineGeneration(collectAiRoutineFormPayload());
+}
+
+async function submitAiRefineForm() {
+  if (!aiRoutineDraft) return;
+  const instruction = document.getElementById("ai-refine-input")?.value || "";
+  const equipmentInputs = document.querySelectorAll("#ai-equipment-group input[type='checkbox']:checked");
+  const equipment = Array.from(equipmentInputs).map((el) => el.value);
+  await requestAiRoutineGeneration({
+    mode: "refine",
+    instruction,
+    previousRoutine: {
+      name: aiRoutineDraft.name,
+      data: aiRoutineDraft.days,
+    },
+    equipment: equipment.length ? equipment : undefined,
+    includeCustomExercises: Boolean(document.getElementById("ai-include-custom")?.checked),
+  });
+}
+
+function resetAiRoutineGenerator() {
+  aiRoutineDraft = null;
+  aiRoutineProvider = "";
+  setAiRoutineError("");
+  const refineInput = document.getElementById("ai-refine-input");
+  if (refineInput) refineInput.value = "";
+  renderAiRoutineGeneratorState();
+}
+
+function openGeneratedRoutineInBuilder() {
+  if (!aiRoutineDraft) return;
+  openRoutineBuilderDraft(
+    {
+      name: aiRoutineDraft.name,
+      source: "ai",
+      data: aiRoutineDraft.days,
+    },
+    { activateOnSave: true },
+  );
+}
+
+function saveGeneratedRoutineDirect() {
+  if (!aiRoutineDraft) return;
+  const result = RoutineBuilder.validateDraft({
+    name: aiRoutineDraft.name,
+    source: "ai",
+    data: aiRoutineDraft.days,
+  });
+  if (!result.ok) {
+    setAiRoutineError(result.error || "La rutina generada no pasó la validación.");
+    return;
+  }
+
+  const owner = routineOwnerId();
+  showConfirmModal(
+    "¿Guardar y activar rutina IA?",
+    "Se guardará como una rutina propia editable y se activará para tus próximos entrenamientos.",
+    () => {
+      const saved = {
+        ...result.value,
+        id: `routine-${owner}-${makeRowId("ai")}`,
+        userId: owner,
+        isBase: false,
+        source: "ai",
+        pendingRevision: makeRowId("routine-revision"),
+      };
+      routinesList.push(saved);
+      localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
+      lastLocalChangeTime = Date.now();
+      selectActiveRoutine(saved.id);
+      navigateTo("routine");
+      logToScreen(`Rutina "${saved.name}" guardada y activada.`, "success");
+    },
+  );
+}
 
 function buildAICoachWelcomeMessage() {
   const slots = typeof resolveActiveDuoSlots === "function" ? resolveActiveDuoSlots() : null;
@@ -9334,28 +9583,18 @@ function buildAICoachWelcomeMessage() {
   if (showDuo && slots?.secondary) {
     return `${greeting} Soy **Coach Vigor**, tu entrenador personal con IA.
 
-Estoy listo para armar tu rutina especializada y llevar tus entrenamientos al siguiente nivel. Para diseñarla a tu medida, por favor cuéntame:
-
 1. **¿Para quién es la rutina?** (¿Solo ${primaryName}, solo ${secondaryName}, o entrenan juntos?)
 2. **¿Cuántos días por semana** pueden entrenar?
 3. **¿Cuál es su objetivo físico** principal? (Fuerza, hipertrofia, tonificación, pérdida de grasa)
-4. **¿Tienen alguna limitación, lesión o preferencia** de ejercicios?
-5. Si quieren aportar peso, altura u otros detalles, ¡adelante!
-
-¿Comenzamos?`;
+4. **¿Tienen alguna limitación, lesión o preferencia** de ejercicios?`;
   }
 
   return `${greeting} Soy **Coach Vigor**, tu entrenador personal con IA.
 
-Estoy listo para armar tu rutina personalizada y llevar tus entrenamientos al siguiente nivel. Para diseñarla a tu medida, por favor contame:
-
 1. **¿Qué enfoque preferís para tu rutina?** (Fuerza, hipertrofia, resistencia o full-body)
 2. **¿Cuántos días por semana** podés entrenar?
 3. **¿Cuál es tu objetivo físico** principal? (Fuerza, hipertrofia, tonificación, pérdida de grasa)
-4. **¿Tenés alguna limitación, lesión o preferencia** de ejercicios?
-5. Si querés aportar peso, altura u otros detalles, ¡adelante!
-
-¿Comenzamos?`;
+4. **¿Tenés alguna limitación, lesión o preferencia** de ejercicios?`;
 }
 
 function buildAICoachSystemPrompt() {
@@ -9371,146 +9610,7 @@ function buildAICoachSystemPrompt() {
       ? `Estás asistiendo a ${primaryName} y ${secondaryName} en modo Dúo. Sé muy motivador, profesional y directo.`
       : `Estás entrenando a ${primaryName} en modo Solo. Sé muy motivador, profesional y directo.`;
 
-  const firstQuestion = showDuo && slots?.secondary
-    ? `1. Para quién es la rutina (${primaryName}, ${secondaryName} o ambos juntos).`
-    : `1. Enfoque o división de rutina preferida para ${primaryName}.`;
-
-  return `Eres Coach Vigor, un entrenador personal legendario con miles de certificaciones en cambio físico, ganancia de masa muscular y pérdida de grasa.
-${audienceContext}
-
-Tu objetivo es hacerle preguntas al usuario (de manera concisa) para recopilar los siguientes datos necesarios:
-${firstQuestion}
-2. Días disponibles para entrenar (de 1 a 5 días).
-3. Objetivo físico (hipertrofia, definición, fuerza, etc.).
-4. Si tienen alguna lesión o limitación.
-
-Una vez que tengas TODOS los datos necesarios, diseña la rutina de entrenamiento completa.
-IMPORTANTE: Debes presentar la rutina respondiendo con tu explicación y al final incluir un bloque de código JSON con formato \`\`\`json [JSON_DATA] \`\`\` que represente la rutina completa estructurada.
-El JSON DEBE seguir este esquema exacto para poder integrarse en la aplicación:
-[
-  {
-    "day": "Lunes",
-    "title": "Enfoque del Día (ej: Pierna y Glúteo)",
-    "exercises": [
-      {
-        "name": "Nombre del Ejercicio",
-        "sets": "Número de series (ej: 3)",
-        "reps": "Número de repeticiones (ej: 10-12)",
-        "rir": "RIR (ej: RIR 2)",
-        "notes": "Detalles del ejercicio, consejos de técnica y tiempo de descanso (ej: Descanso: 2 min)",
-        "muscles": {
-          "primary": ["quads", "glutes", "hamstrings", "calves", "chest", "back", "shoulders", "biceps", "triceps", "abs", "adductors", "lower_back"],
-          "secondary": ["quads", "glutes", "hamstrings", "calves", "chest", "back", "shoulders", "biceps", "triceps", "abs", "adductors", "lower_back"]
-        }
-      }
-    ]
-  }
-]
-Asegúrate de que los músculos primarios y secundarios estén elegidos de la lista válida anterior (todo en minúsculas y sin acentos).
-No inventes propiedades adicionales en el JSON. No uses bloques adicionales de formato aparte de \`\`\`json.`;
-}
-
-function initAIChat() {
-  const container = document.getElementById("ai-chat-messages");
-  if (!container) return;
-  
-  // Clear chat
-  container.innerHTML = "";
-  chatMessages = [];
-  
-  const welcomeText = buildAICoachWelcomeMessage();
-
-  addChatMessage("assistant", welcomeText);
-}
-
-function resetAIChat() {
-  chatMessages = [];
-  const container = document.getElementById("ai-chat-messages");
-  if (container) container.innerHTML = "";
-  initAIChat();
-}
-
-function addChatMessage(sender, text) {
-  const container = document.getElementById("ai-chat-messages");
-  if (!container) return;
-  
-  const bubble = document.createElement("div");
-  bubble.className = `flex gap-3 max-w-[85%] mb-4 ${sender === "user" ? "self-end flex-row-reverse" : "self-start"}`;
-  
-  const iconBg = sender === "user" ? "bg-slate-700" : "bg-emerald-500/10 border border-emerald-500/20";
-  const iconColor = sender === "user" ? "text-slate-300" : "text-emerald-400";
-  const iconName = sender === "user" ? "user" : "sparkles";
-  
-  const bubbleContent = document.createElement("div");
-  bubbleContent.className = `p-4 rounded-2xl text-sm leading-relaxed ${
-    sender === "user" 
-      ? "bg-blue-600 text-white rounded-tr-none shadow-md" 
-      : "bg-slate-800 border border-slate-700 text-slate-200 rounded-tl-none shadow-sm"
-  }`;
-  
-  // Format text: Convert markdown-like syntax to HTML safely
-  let formattedText = escapeHTML(text)
-    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    .replace(/\`([^`\n]+)\`/g, '<code class="bg-slate-950 px-1 py-0.5 rounded text-cyan-400 font-mono text-xs">$1</code>')
-    .replace(/\n/g, '<br>');
-    
-  // Check if assistant sent a JSON routine block
-  const jsonMatch = text.match(/```json\s*([\s\S]*?)\s*```/);
-  let parsedRoutine = null;
-  
-  if (jsonMatch) {
-    try {
-      parsedRoutine = JSON.parse(jsonMatch[1]);
-      // Exclude JSON code block from rendering in standard message text
-      const startIdx = text.indexOf("```json");
-      const endIdx = text.indexOf("```", startIdx + 7);
-      if (startIdx !== -1 && endIdx !== -1) {
-        const rawTextBefore = text.substring(0, startIdx);
-        const rawTextAfter = text.substring(endIdx + 3);
-        formattedText = (escapeHTML(rawTextBefore) + escapeHTML(rawTextAfter))
-          .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-          .replace(/\*(.*?)\*/g, '<em>$1</em>')
-          .replace(/\`([^`\n]+)\`/g, '<code class="bg-slate-950 px-1 py-0.5 rounded text-cyan-400 font-mono text-xs">$1</code>')
-          .replace(/\n/g, '<br>');
-      }
-    } catch (e) {
-      console.error("Error parsing routine JSON:", e);
-    }
-  }
-  
-  bubbleContent.innerHTML = formattedText;
-  
-  // Apply button container
-  if (parsedRoutine) {
-    const applyContainer = document.createElement("div");
-    applyContainer.className = "mt-4 p-3 bg-slate-950/60 border border-slate-700/60 rounded-xl flex flex-col gap-2 items-start";
-    
-    const infoText = document.createElement("span");
-    infoText.className = "text-xs text-slate-400";
-    infoText.textContent = "Coach Vigor ha generado una rutina personalizada. ¿Quieres guardarla y aplicarla?";
-    
-    const applyBtn = document.createElement("button");
-    applyBtn.className = "px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-xs flex items-center gap-1.5 transition-all active:scale-95";
-    applyBtn.innerHTML = '<i data-lucide="check-circle" class="w-3.5 h-3.5"></i> APLICAR RUTINA';
-    applyBtn.onclick = () => applyGeneratedRoutine(parsedRoutine);
-    
-    applyContainer.appendChild(infoText);
-    applyContainer.appendChild(applyBtn);
-    bubbleContent.appendChild(applyContainer);
-  }
-  
-  bubble.innerHTML = `
-    <div class="w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 ${iconBg} ${iconColor}">
-      <i data-lucide="${iconName}" class="w-4 h-4"></i>
-    </div>
-  `;
-  bubble.appendChild(bubbleContent);
-  container.appendChild(bubble);
-  
-  // Scroll to bottom
-  container.scrollTop = container.scrollHeight;
-  safeCreateIcons();
+  return `Eres Coach Vigor, un entrenador personal experto.\n${audienceContext}`;
 }
 
 function escapeHTML(str) {
@@ -9526,211 +9626,10 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function requestGeminiText(apiKey, contents) {
-  const models = [
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
-    "gemini-1.5-flash",
-  ];
-
-  let lastError = null;
-
-  for (const model of models) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              contents,
-              generationConfig: {
-                temperature: 0.7,
-              },
-            }),
-          },
-        );
-
-        if (!response.ok) {
-          const errData = await response.json().catch(() => ({}));
-          const message = errData?.error?.message || `Error del servidor (${response.status})`;
-          const isBusy =
-            response.status === 429 ||
-            response.status === 503 ||
-            /high demand|quota|temporarily unavailable|busy/i.test(message);
-
-          if (isBusy && attempt === 0) {
-            lastError = new Error(message);
-            await sleep(1500);
-            continue;
-          }
-
-          if (isBusy && model !== models[models.length - 1]) {
-            lastError = new Error(message);
-            await sleep(1000);
-            break;
-          }
-
-          throw new Error(message);
-        }
-
-        const resData = await response.json();
-        const aiText = resData.candidates?.[0]?.content?.parts?.[0]?.text;
-
-        if (!aiText) {
-          throw new Error("No se recibió respuesta válida de Coach Vigor.");
-        }
-
-        return aiText;
-      } catch (error) {
-        lastError = error;
-        if (attempt === 0 && model !== models[models.length - 1]) {
-          await sleep(1000);
-          continue;
-        }
-        break;
-      }
-    }
-  }
-
-  throw lastError || new Error("No se pudo consultar a Gemini.");
-}
-
-async function sendAIChatMessage() {
-  const inputEl = document.getElementById("ai-chat-input");
-  if (!inputEl) return;
-  
-  const text = inputEl.value.trim();
-  if (!text) return;
-  
-  // Clear input
-  inputEl.value = "";
-  
-  // Add user message
-  addChatMessage("user", text);
-  chatMessages.push({ role: "user", content: text });
-  
-  // Get API Key
-  const apiKey = localStorage.getItem("gymGeminiApiKey");
-  if (!apiKey) {
-    addChatMessage("assistant", "**Clave API de Gemini no configurada.** Por favor, ve al menú lateral, abre tu Perfil (icono de engranaje arriba) e introduce una API Key válida de Gemini para poder hablar conmigo y armar la rutina.");
-    return;
-  }
-  
-  // Add loader
-  const container = document.getElementById("ai-chat-messages");
-  const loader = document.createElement("div");
-  loader.id = "ai-chat-loader";
-  loader.className = "flex gap-2 items-center p-3 bg-slate-900 border border-slate-800 text-slate-400 text-xs rounded-xl self-start max-w-[80%] mb-4";
-  loader.innerHTML = `
-    <div class="flex space-x-1">
-      <div class="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style="animation-delay: 0.1s"></div>
-      <div class="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style="animation-delay: 0.2s"></div>
-      <div class="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style="animation-delay: 0.3s"></div>
-    </div>
-    <span>Coach Vigor está analizando...</span>
-  `;
-  container.appendChild(loader);
-  container.scrollTop = container.scrollHeight;
-  
-  try {
-    const systemPrompt = buildAICoachSystemPrompt();
-
-    const contents = [
-      {
-        role: "user",
-        parts: [{ text: systemPrompt }]
-      }
-    ];
-    
-    // Add chat history
-    chatMessages.forEach(msg => {
-      contents.push({
-        role: msg.role === "user" ? "user" : "model",
-        parts: [{ text: msg.content }]
-      });
-    });
-
-    loader.remove();
-
-    const aiText = await requestGeminiText(apiKey, contents);
-    
-    addChatMessage("assistant", aiText);
-    chatMessages.push({ role: "assistant", content: aiText });
-    
-  } catch (error) {
-    loader.remove();
-    console.error("Gemini API Error:", error);
-    const isBusy = /high demand|quota|temporarily unavailable|busy|429|503/i.test(error.message || "");
-    addChatMessage(
-      "assistant",
-      isBusy
-        ? "**Coach Vigor está saturado ahora mismo.** Probá de nuevo en unos segundos; ya intenté con modelos alternativos automáticamente."
-        : `**Error al consultar a Coach Vigor:** ${error.message}. No parece ser tu clave API; probá de nuevo en unos segundos.`,
-    );
-  }
-}
-
-function selectAIChatChip(text) {
-  const inputEl = document.getElementById("ai-chat-input");
-  if (inputEl) {
-    inputEl.value = text;
-    sendAIChatMessage();
-  }
-}
-
-function applyGeneratedRoutine(routineDataArray) {
-  showConfirmModal(
-    "¿Guardar y Aplicar Rutina?",
-    "Esto guardará la rutina diseñada por Coach Vigor como una nueva rutina disponible. Podrás cambiar entre tus rutinas en cualquier momento.",
-    () => {
-      const newIndex = routinesList.filter(r => !r.isBase).length + 2;
-      const lastUserMessage = [...chatMessages].reverse().find(m => m.role === "user")?.content || "";
-      const routineFocus = getRoutineFocusName(lastUserMessage);
-      const session = typeof getStoredAuthSession === "function" ? getStoredAuthSession() : null;
-      const uidPrefix = session && session.user && session.user.id ? String(session.user.id) : "local";
-      const newRoutine = {
-        id: `routine-${uidPrefix}-${Date.now()}`,
-        name: `Rutina ${newIndex} - ${routineFocus}`,
-        data: routineDataArray,
-        isBase: false,
-      };
-      
-      routinesList.push(newRoutine);
-      localStorage.setItem("gymRoutinesList", JSON.stringify(routinesList));
-
-      scheduleCloudSync();
-      
-      // Select it immediately
-      selectActiveRoutine(newRoutine.id);
-      
-      // Navigate to main routine view
-      navigateTo("routine");
-      
-      logToScreen(`¡Rutina "${newRoutine.name}" guardada y aplicada con éxito!`, "success");
-    }
-  );
-}
-
-function getRoutineFocusName(text) {
-  const normalized = (text || "").toLowerCase();
-
-  if (/fuerza|powerlifting|potencia/.test(normalized)) return "Fuerza";
-  if (/hipertrofia|masa muscular|volumen|ganar musculo|ganar masa/.test(normalized)) return "Hipertrofia";
-  if (/definici[oó]n|perdida de grasa|p[eé]rdida de grasa|bajar de peso|quema grasa/.test(normalized)) return "Definicion";
-  if (/gl[uú]te|pierna|legs/.test(normalized)) return "Pierna";
-  if (/full body|cuerpo completo/.test(normalized)) return "Full Body";
-  if (/torso/.test(normalized)) return "Torso";
-
-  return "Personalizada";
-}
-
-// Wire up global variables so that elements inline events can call them
+// Wire up global variables so that inline events can call them
 window.openRoutinesManagerModal = openRoutinesManagerModal;
 window.openRoutineBuilder = openRoutineBuilder;
+window.openRoutineBuilderDraft = openRoutineBuilderDraft;
 window.openRoutineTemplates = openRoutineTemplates;
 window.openExerciseLibrary = openExerciseLibrary;
 window.closeRoutinesManagerModal = closeRoutinesManagerModal;
@@ -9738,29 +9637,25 @@ window.selectActiveRoutine = selectActiveRoutine;
 window.selectBaseRoutine = selectBaseRoutine;
 window.renameRoutine = renameRoutine;
 window.deleteRoutine = deleteRoutine;
-window.sendAIChatMessage = sendAIChatMessage;
-window.selectAIChatChip = selectAIChatChip;
-window.applyGeneratedRoutine = applyGeneratedRoutine;
-window.resetAIChat = resetAIChat;
+window.submitAiRoutineForm = submitAiRoutineForm;
+window.submitAiRefineForm = submitAiRefineForm;
+window.resetAiRoutineGenerator = resetAiRoutineGenerator;
+window.openGeneratedRoutineInBuilder = openGeneratedRoutineInBuilder;
+window.saveGeneratedRoutineDirect = saveGeneratedRoutineDirect;
 
-// Enter key submit on AI chat input (textarea)
 onReady(() => {
-  const inputEl = document.getElementById("ai-chat-input");
-  if (inputEl) {
-    // Auto-resize textarea as user types
-    inputEl.addEventListener("input", () => {
-      inputEl.style.height = "auto";
-      inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + "px";
+  const genForm = document.getElementById("ai-routine-form");
+  if (genForm) {
+    genForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitAiRoutineForm();
     });
-
-    inputEl.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        sendAIChatMessage();
-        // Reset height after sending
-        inputEl.style.height = "auto";
-      }
-      // Shift+Enter: default behavior (inserts newline in textarea)
+  }
+  const refineForm = document.getElementById("ai-refine-form");
+  if (refineForm) {
+    refineForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitAiRefineForm();
     });
   }
 });
@@ -13485,6 +13380,10 @@ function clearLocalAccountState() {
     routineWorkbench = null;
     if (routineDialog()?.open) routineDialog().close();
   }
+  if (typeof aiRoutineDraft !== "undefined") aiRoutineDraft = null;
+  if (typeof aiRoutineProvider !== "undefined") aiRoutineProvider = "";
+  if (typeof aiRoutineLoading !== "undefined") aiRoutineLoading = false;
+  if (typeof resetAiRoutineGenerator === "function") resetAiRoutineGenerator();
 
   routinesList = [];
   routineData = [];
@@ -14271,17 +14170,6 @@ function applyDuoModeVisibility() {
   const nutritionBadge = document.getElementById("nutrition-active-user-badge");
   if (nutritionBadge && !legacy) {
     nutritionBadge.textContent = primaryLabel;
-  }
-
-  const aiWelcomeEl = document.getElementById("ai-chat-welcome");
-  if (aiWelcomeEl) {
-    const safePrimary = escapeHTML(primaryLabel);
-    const safeSecondary = escapeHTML(secondaryLabel);
-    const greeting = legacy ? "¡Hola, Ing. Rodriguez!" : `¡Hola, ${safePrimary}!`;
-    const firstBullet = showDuo && slots?.secondary
-      ? `<li>¿Para quién es el entrenamiento? (¿Solo ${safePrimary}, solo ${safeSecondary}, o ambos?)</li>`
-      : `<li>¿Qué enfoque preferís para tu rutina? (¿Fuerza, hipertrofia, resistencia o full-body?)</li>`;
-    aiWelcomeEl.innerHTML = `${greeting} Soy el <strong>Coach Vigor</strong>. Como tu entrenador personal certificado, estoy aquí para diseñar una rutina de entrenamiento de primer nivel adaptada a tus objetivos y estilo de vida.<br><br>Para armar el plan ideal, contame:<ul class="list-disc list-inside mt-2 space-y-1 text-slate-300">${firstBullet}<li>¿Cuántos días a la semana ${showDuo ? "pueden" : "podés"} entrenar?</li><li>¿Cuál es ${showDuo ? "su" : "tu"} objetivo físico principal? (¿Ganancia muscular, pérdida de grasa, fuerza?)</li><li>¿${showDuo ? "Tienen" : "Tenés"} alguna lesión o ejercicio que ${showDuo ? "prefieran" : "prefieras"} evitar?</li></ul>`;
   }
 
   if (typeof updateWhoTrainsUI === "function" && typeof document.getElementById === "function") {

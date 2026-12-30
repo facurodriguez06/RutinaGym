@@ -1020,3 +1020,96 @@ dialog.routine-panel {
   background: var(--bg-elevated);
   font-weight: 800;
 }
+
+/* ==========================================================================
+   AI ROUTINE GENERATOR (FLAT PRECISION)
+   ========================================================================== */
+#ai-routine-view .ai-field {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+#ai-routine-view .ai-field > span,
+#ai-routine-view .ai-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+#ai-routine-view select,
+#ai-routine-view textarea,
+#ai-routine-view .ai-text-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel-alt);
+  color: var(--text-main);
+  font-size: 0.875rem;
+  outline: none;
+}
+
+#ai-routine-view select:focus,
+#ai-routine-view textarea:focus,
+#ai-routine-view .ai-text-input:focus {
+  border-color: var(--accent-vigor);
+}
+
+#ai-routine-view .ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel-alt);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+#ai-routine-view .ai-chip:has(input:checked) {
+  border-color: var(--accent-vigor);
+  color: var(--text-main);
+}
+
+#ai-routine-view .ai-chip input {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent-vigor);
+}
+
+#ai-routine-view .ai-secondary-btn {
+  min-height: 44px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-panel-alt);
+  color: var(--text-main);
+}
+
+#ai-routine-view .ai-secondary-btn:hover:not(:disabled) {
+  border-color: var(--accent-vigor);
+}
+
+#ai-routine-view button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+html:not(.dark) #ai-routine-error {
+  color: #b91c1c !important;
+}
+
+.ai-day-card {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-panel-alt);
+  padding: 0.875rem;
+  display: grid;
+  gap: 0.5rem;
+}

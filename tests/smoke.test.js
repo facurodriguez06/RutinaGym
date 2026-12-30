@@ -32,7 +32,7 @@ function extractElementById(html, id) {
 }
 
 test("project entry files exist", () => {
-  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "duo-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
+  for (const file of ["index.html", "script.js", "styles.css", "build.js", "package.json", "auth-core.js", "duo-core.js", "ai-routine-core.js", "nutrition-core.js", "barcode-scanner.js"]) {
     assert.equal(fs.existsSync(path.join(root, file)), true, `Expected ${file} to exist`);
   }
 });
@@ -41,6 +41,7 @@ test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are c
   const buildJs = readFile("build.js");
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]auth-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]duo-core\.js['"]/);
+  assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]ai-routine-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]nutrition-core\.js['"]/);
   assert.match(buildJs, /filesToCopy\s*=\s*\[[\s\S]*['"]barcode-scanner\.js['"]/);
   assert.match(buildJs, /__SUPABASE_ANON_KEY__/);
@@ -48,25 +49,28 @@ test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are c
   assert.match(buildJs, /__AUTH_REQUIRED__/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v34["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v36["']/);
   assert.match(swJs, /['"]\.\/auth-core\.js['"]/);
   assert.match(swJs, /['"]\.\/duo-core\.js['"]/);
+  assert.match(swJs, /['"]\.\/ai-routine-core\.js['"]/);
   assert.match(swJs, /['"]\.\/nutrition-core\.js['"]/);
   assert.match(swJs, /['"]\.\/barcode-scanner\.js['"]/);
 
   const indexHtml = readFile("index.html");
-  assert.match(indexHtml, /href=["']styles\.css\?v=15["']/i);
+  assert.match(indexHtml, /href=["']styles\.css\?v=16["']/i);
   const authIdx = indexHtml.search(/<script\s+[^>]*src=["']auth-core\.js["'][^>]*>/i);
   const duoIdx = indexHtml.search(/<script\s+[^>]*src=["']duo-core\.js["'][^>]*>/i);
+  const aiCoreIdx = indexHtml.search(/<script\s+[^>]*src=["']ai-routine-core\.js["'][^>]*>/i);
   const coreIdx = indexHtml.search(/<script\s+[^>]*src=["']nutrition-core\.js["'][^>]*>/i);
   const barcodeIdx = indexHtml.search(/<script\s+[^>]*src=["']barcode-scanner\.js["'][^>]*>/i);
   const scriptIdx = indexHtml.search(/<script\s+[^>]*src=["']script\.js["'][^>]*>/i);
   assert.ok(authIdx !== -1, "Expected index.html to load auth-core.js");
   assert.ok(duoIdx !== -1, "Expected index.html to load duo-core.js");
+  assert.ok(aiCoreIdx !== -1, "Expected index.html to load ai-routine-core.js");
   assert.ok(coreIdx !== -1, "Expected index.html to load nutrition-core.js");
   assert.ok(barcodeIdx !== -1, "Expected index.html to load barcode-scanner.js");
   assert.ok(scriptIdx !== -1, "Expected index.html to load script.js");
-  assert.ok(authIdx < scriptIdx && duoIdx < scriptIdx && coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js before script.js");
+  assert.ok(authIdx < scriptIdx && duoIdx < scriptIdx && aiCoreIdx < scriptIdx && coreIdx < barcodeIdx && barcodeIdx < scriptIdx, "Expected core modules before script.js");
 });
 
 test("index.html renders flat precision nutrition view and food scanner modal without emojis or gradients", () => {
@@ -395,4 +399,30 @@ test("script.js removes duplicate polling setInterval from init() and hydrates d
   assert.ok(hydrateCallIdx !== -1, "Expected hydrateDuoStateFromStorage() call at boot");
   assert.ok(initialSyncIdx !== -1, "Expected initial syncFromCloud().then(...) at boot");
   assert.ok(hydrateCallIdx < initialSyncIdx, "hydrateDuoStateFromStorage() must run before initial syncFromCloud()");
+});
+
+test("ai-routine view uses Flat Precision UI, server endpoint, builder draft hook, and secure migration", () => {
+  const indexHtml = readFile("index.html");
+  const scriptJs = readFile("script.js");
+  const sql = readFile("supabase/migrations/20261230_generador_rutinas_ia.sql");
+
+  const aiView = extractElementById(indexHtml, "ai-routine-view");
+  assert.ok(aiView.length > 0, "Expected #ai-routine-view in index.html");
+  assert.match(aiView, /id=["']ai-routine-form["']/);
+  assert.match(aiView, /id=["']ai-routine-preview["']/);
+  assert.match(aiView, /id=["']ai-refine-form["']/);
+  assert.match(aiView, /openGeneratedRoutineInBuilder\(\)/);
+  assert.match(aiView, /saveGeneratedRoutineDirect\(\)/);
+  assert.equal(/\p{Extended_Pictographic}/u.test(aiView), false, "#ai-routine-view must contain zero emojis");
+  assert.equal(/bg-gradient/i.test(aiView), false, "#ai-routine-view must contain zero bg-gradient classes");
+
+  assert.match(scriptJs, /\/api\/routines\/generate/);
+  assert.match(scriptJs, /openRoutineBuilderDraft/);
+  assert.equal(/generativelanguage\.googleapis\.com/.test(scriptJs), false, "Browser script.js must not call Gemini directly");
+
+  assert.match(sql, /ENABLE ROW LEVEL SECURITY/);
+  assert.match(sql, /ON DELETE CASCADE/);
+  assert.match(sql, /status\s*=\s*'active'/);
+  assert.match(sql, /ERRCODE\s*=\s*'VAI01'/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.enforce_ai_routine_rate_limit\(\) FROM PUBLIC, anon, authenticated/);
 });

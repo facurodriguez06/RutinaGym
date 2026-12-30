@@ -24,6 +24,8 @@ const apiStateHandler = require("./api/state");
 const apiCustomExercisesHandler = require("./api/exercises/custom");
 const apiCustomExerciseItemHandler = require("./api/exercises/custom/[id]");
 const { CUSTOM_EXERCISES_PATH } = require("./api/exercises/_custom");
+const apiGenerateRoutineHandler = require("./api/routines/generate");
+const { GENERATE_ROUTINE_PATH } = require("./api/routines/_ai");
 const apiAnalyzeFoodHandler = require("./api/analyze-food");
 const apiBarcodeFoodHandler = require("./api/barcode-food");
 const apiAuthRegisterInviteHandler = require("./api/auth/register-invite");
@@ -147,6 +149,10 @@ function createRequestHandler() {
 
     if (url.pathname === "/api/duo/unlink") {
       return apiDuoUnlinkHandler(req, res);
+    }
+
+    if (url.pathname === GENERATE_ROUTINE_PATH) {
+      return apiGenerateRoutineHandler(req, res);
     }
 
     if (url.pathname === CUSTOM_EXERCISES_PATH || url.pathname === `${CUSTOM_EXERCISES_PATH}/`) {

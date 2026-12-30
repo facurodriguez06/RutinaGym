@@ -37,7 +37,7 @@
     </script>
     <!-- Lucide Icons (Local Bundle - 100% Offline & Instant) -->
     <script src="lucide.min.js"></script>
-    <link rel="stylesheet" href="styles.css?v=15">
+    <link rel="stylesheet" href="styles.css?v=16">
 
     <style>
         /* Hide Number Input Spinners */
@@ -798,130 +798,143 @@
         </div>
 
         <!-- AI ROUTINE GENERATOR VIEW -->
-        <div id="ai-routine-view" class="hidden animate-slide-up pb-4 md:pb-8 max-w-4xl mx-auto flex-col flex-1 w-full">
-            <header class="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                    <div class="flex items-center gap-2 mb-1">
-                        <i data-lucide="sparkles" class="w-7 h-7 md:w-8 md:h-8 text-cyan-400 animate-pulse shrink-0"></i>
-                        <h1 class="text-2xl md:text-3xl font-black text-cyan-400 flex-1 min-w-0 leading-tight">
-                            Asistente Personal Trainer IA
-                        </h1>
+        <section id="ai-routine-view" class="hidden animate-slide-up pb-8 max-w-4xl mx-auto flex-col flex-1 w-full space-y-6 shrink-0">
+            <header class="glass-panel rounded-xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-lg bg-[var(--bg-panel-alt)] border border-[var(--border-strong)] flex items-center justify-center text-[var(--accent-vigor)] shrink-0">
+                        <i data-lucide="sparkles" class="w-5 h-5"></i>
                     </div>
-                    <p class="text-slate-400 text-sm">Diseña tu rutina perfecta con la ayuda del Coach Vigor</p>
+                    <div class="min-w-0">
+                        <h1 class="text-xl font-bold text-[var(--text-main)] leading-tight">Generador de Rutinas IA</h1>
+                        <p class="text-xs text-[var(--text-dim)]">Planes fundamentados en tu catálogo y ejercicios propios</p>
+                    </div>
                 </div>
-                <div class="flex items-center gap-2">
-                    <button onclick="navigateTo('routine')" class="px-4 py-2 bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700/50 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-2 active:scale-[0.97]">
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" onclick="navigateTo('routine')" class="ai-secondary-btn px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                         <i data-lucide="arrow-left" class="w-4 h-4"></i> Volver
                     </button>
-                    <button onclick="openRoutinesManagerModal()" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 rounded-xl font-bold text-xs uppercase tracking-wider transition-all flex items-center gap-2 active:scale-[0.97]">
+                    <button type="button" onclick="openRoutinesManagerModal()" class="ai-secondary-btn px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5">
                         <i data-lucide="folder-cog" class="w-4 h-4"></i> Mis Rutinas
                     </button>
                 </div>
             </header>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 flex-1 min-h-0">
-                <!-- Advisor / Settings Sidebar (Hidden on mobile) -->
-                <div class="hidden md:flex bg-slate-900 rounded-2xl border border-slate-800 p-6 flex-col gap-6">
-                    <div class="text-center pb-4 border-b border-slate-800">
-                        <div class="inline-flex items-center justify-center p-4 bg-cyan-500/10 rounded-full mb-3 ring-2 ring-cyan-500/20">
-                            <i data-lucide="dumbbell" class="w-10 h-10 text-cyan-400"></i>
-                        </div>
-                        <h3 class="text-lg font-black text-white">Coach Vigor</h3>
-                        <p class="text-xs text-emerald-400 font-bold uppercase tracking-widest mt-1">Personal Trainer IA</p>
-                        <p class="text-[10px] text-slate-500 mt-2 italic leading-relaxed">"Certificaciones en cambio físico, hipertrofia y prevención de lesiones."</p>
+            <div class="glass-panel rounded-xl p-5 space-y-5">
+                <form id="ai-routine-form" class="space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <label class="ai-field">
+                            <span>Objetivo</span>
+                            <select id="ai-goal-select">
+                                <option value="hipertrofia">Hipertrofia</option>
+                                <option value="fuerza">Fuerza</option>
+                                <option value="definicion">Definición</option>
+                                <option value="resistencia">Resistencia</option>
+                                <option value="salud_general">Salud general</option>
+                            </select>
+                        </label>
+                        <label class="ai-field">
+                            <span>Nivel</span>
+                            <select id="ai-level-select">
+                                <option value="principiante">Principiante</option>
+                                <option value="intermedio" selected>Intermedio</option>
+                                <option value="avanzado">Avanzado</option>
+                            </select>
+                        </label>
+                        <label class="ai-field">
+                            <span>Días por semana</span>
+                            <select id="ai-days-select">
+                                <option value="2">2 días</option>
+                                <option value="3" selected>3 días</option>
+                                <option value="4">4 días</option>
+                                <option value="5">5 días</option>
+                                <option value="6">6 días</option>
+                            </select>
+                        </label>
+                        <label class="ai-field">
+                            <span>Duración (min)</span>
+                            <select id="ai-minutes-select">
+                                <option value="30">30 min</option>
+                                <option value="45">45 min</option>
+                                <option value="60" selected>60 min</option>
+                                <option value="75">75 min</option>
+                                <option value="90">90 min</option>
+                            </select>
+                        </label>
                     </div>
 
-                    <div class="space-y-4">
-                        <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Información Clave</h4>
-                        <div class="flex flex-col gap-3 text-xs">
-                            <div class="flex justify-between py-1.5 border-b border-slate-800/50">
-                                <span class="text-slate-500">Modelo</span>
-                                <span class="text-slate-300 font-mono">Gemini 3 Flash</span>
-                            </div>
-                            <div class="flex justify-between py-1.5 border-b border-slate-800/50">
-                                <span class="text-slate-500">Especialidad</span>
-                                <span class="text-slate-300">Cambio Físico & Fuerza</span>
-                            </div>
-                            <div class="flex justify-between py-1.5">
-                                <span class="text-slate-500">Configuración</span>
-                                <a href="#" onclick="openProfileModal(); return false;" class="text-cyan-400 hover:underline flex items-center gap-1">
-                                    Ver Perfil <i data-lucide="external-link" class="w-3 h-3"></i>
-                                </a>
-                            </div>
+                    <div class="space-y-2">
+                        <span class="ai-label">Equipamiento disponible</span>
+                        <div id="ai-equipment-group" class="flex flex-wrap gap-2">
+                            <label class="ai-chip"><input type="checkbox" value="barra" checked><span>Barra</span></label>
+                            <label class="ai-chip"><input type="checkbox" value="mancuernas" checked><span>Mancuernas</span></label>
+                            <label class="ai-chip"><input type="checkbox" value="maquina" checked><span>Máquina</span></label>
+                            <label class="ai-chip"><input type="checkbox" value="polea" checked><span>Polea</span></label>
+                            <label class="ai-chip"><input type="checkbox" value="peso_corporal" checked><span>Peso corporal</span></label>
+                            <label class="ai-chip"><input type="checkbox" value="kettlebell"><span>Kettlebell</span></label>
+                            <label class="ai-chip"><input type="checkbox" value="bandas"><span>Bandas</span></label>
+                            <label class="ai-chip"><input type="checkbox" value="otro"><span>Otro</span></label>
                         </div>
                     </div>
 
-                    <div class="mt-auto">
-                        <button onclick="resetAIChat()" class="w-full py-2.5 bg-slate-800 hover:bg-red-950/30 hover:text-red-400 text-slate-400 hover:border-red-900/50 border border-slate-700 rounded-xl text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2">
-                            <i data-lucide="trash-2" class="w-4 h-4"></i> Reiniciar Chat
+                    <label class="flex items-center gap-2.5 text-xs text-[var(--text-secondary)] cursor-pointer select-none min-h-[44px]">
+                        <input id="ai-include-custom" type="checkbox" checked class="w-4 h-4 accent-[var(--accent-vigor)]">
+                        <span>Incluir mis ejercicios personalizados activos</span>
+                    </label>
+
+                    <label class="ai-field">
+                        <span>Limitaciones o enfoque adicional (opcional)</span>
+                        <textarea id="ai-notes-input" rows="2" maxlength="400" placeholder="Ej.: evitar impacto lumbar, priorizar espalda alta"></textarea>
+                    </label>
+
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                        <span class="text-xs text-[var(--text-dim)]">Límite: hasta 10 generaciones por día. No requiere API key propia.</span>
+                        <button id="btn-generate-ai-routine" type="submit" class="vigor-accent-btn px-5 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 min-h-[44px]">
+                            <i data-lucide="sparkles" class="w-4 h-4"></i> Generar rutina
                         </button>
                     </div>
-                </div>
+                </form>
 
-                <!-- Chat Area -->
-                <div class="md:col-span-2 rounded-2xl border border-slate-800 flex flex-col h-[calc(100dvh-240px)] md:h-[600px] relative overflow-hidden">
-                    <!-- Chat Header -->
-                    <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/40 animate-fade-in">
-                        <div class="flex items-center gap-2">
-                            <div class="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></div>
-                            <span class="text-xs text-slate-400 font-bold uppercase tracking-wider">Coach en Línea</span>
-                        </div>
-                        <div class="flex items-center gap-3">
-                            <div id="api-key-status" class="text-xs">
-                                <!-- Injected by JS: status of Gemini API key -->
-                            </div>
-                            <button onclick="resetAIChat()" class="md:hidden p-1.5 text-slate-500 hover:text-red-400 transition-colors" title="Reiniciar Chat">
-                                <i data-lucide="trash-2" class="w-4 h-4"></i>
-                            </button>
-                        </div>
-                    </div>
+                <div id="ai-routine-error" class="hidden p-3 rounded-lg border border-red-500/40 bg-red-500/10 text-red-400 text-xs font-medium" role="alert"></div>
 
-                    <!-- Chat Messages Container -->
-                    <div id="ai-chat-messages" class="flex-1 p-6 overflow-y-auto space-y-4 scrollbar-thin">
-                        <!-- Initial Message -->
-                        <div class="flex gap-3">
-                            <div class="w-8 h-8 rounded-full bg-cyan-500/10 flex items-center justify-center flex-shrink-0 border border-cyan-500/20">
-                                <i data-lucide="dumbbell" class="w-4 h-4 text-cyan-400"></i>
-                            </div>
-                            <div id="ai-chat-welcome" class="bg-slate-800 border border-slate-700 text-slate-200 rounded-2xl rounded-tl-none p-4 max-w-[85%] text-sm leading-relaxed shadow-sm">
-                                ¡Hola, Ing. Rodriguez! Soy el <strong>Coach Vigor</strong>. Como su entrenador personal certificado, estoy aquí para diseñar una rutina de entrenamiento de primer nivel adaptada a sus objetivos y estilo de vida.
-                                <br><br>
-                                Para armar el plan ideal, cuénteme:
-                                <ul class="list-disc list-inside mt-2 space-y-1 text-slate-300">
-                                    <li>¿Para cuántas personas es el entrenamiento? (¿Usted solo o junto a su novia?)</li>
-                                    <li>¿Cuántos días a la semana pueden entrenar?</li>
-                                    <li>¿Cuál es su objetivo físico principal? (¿Ganancia muscular, pérdida de grasa, fuerza?)</li>
-                                    <li>¿Tienen alguna lesión o ejercicio que prefieran evitar?</li>
-                                </ul>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Chat Typing Indicator -->
-                    <div id="chat-typing-indicator" class="hidden px-6 py-3 bg-slate-950/20 text-slate-400 text-xs flex items-center gap-2 border-t border-slate-800/30">
-                        <div class="flex gap-1">
-                            <span class="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style="animation-delay: 0ms"></span>
-                            <span class="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style="animation-delay: 150ms"></span>
-                            <span class="w-1.5 h-1.5 bg-cyan-400 rounded-full animate-bounce" style="animation-delay: 300ms"></span>
-                        </div>
-                        <span class="font-medium text-slate-500">Coach Vigor está planificando...</span>
-                    </div>
-
-                    <!-- Chat Input -->
-                    <div class="p-4 border-t border-slate-800 bg-slate-950">
-                        <form id="ai-chat-form" onsubmit="event.preventDefault(); sendAIChatMessage();" class="flex gap-2 items-end">
-                            <textarea id="ai-chat-input" rows="1"
-                                class="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-4 py-3 text-white text-sm focus:border-cyan-500 focus:ring-1 focus:ring-cyan-500/30 outline-none transition-all placeholder:text-slate-600 resize-none overflow-hidden"
-                                placeholder="Escribe tu respuesta aquí..." style="max-height: 120px;"></textarea>
-                            <button type="submit" 
-                                class="p-3 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl shadow-lg shadow-cyan-600/20 active:scale-95 transition-all flex items-center justify-center flex-shrink-0">
-                                <i data-lucide="send" class="w-5 h-5"></i>
-                            </button>
-                        </form>
-                    </div>
+                <div id="ai-routine-loading" class="hidden py-6 flex items-center justify-center gap-3 text-xs text-[var(--text-dim)] border-t border-[var(--border-strong)]">
+                    <i data-lucide="loader-circle" class="w-5 h-5 animate-spin text-[var(--accent-vigor)]"></i>
+                    <span>Diseñando tu rutina con ejercicios verificados del catálogo...</span>
                 </div>
             </div>
-        </div>
+
+            <div id="ai-routine-preview" class="hidden glass-panel rounded-xl p-5 space-y-5">
+                <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-[var(--border-strong)] pb-4">
+                    <div class="space-y-1 min-w-0">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <h2 id="ai-preview-name" class="text-lg font-bold text-[var(--text-main)]"></h2>
+                            <span id="ai-preview-meta" class="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] text-[11px] font-mono uppercase text-[var(--text-dim)]"></span>
+                        </div>
+                        <p id="ai-preview-rationale" class="text-xs text-[var(--text-secondary)] leading-relaxed"></p>
+                    </div>
+                    <button type="button" onclick="resetAiRoutineGenerator()" class="ai-secondary-btn px-3 py-2 rounded-lg text-xs font-semibold shrink-0 flex items-center gap-1.5">
+                        <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i> Nueva generación
+                    </button>
+                </div>
+
+                <div id="ai-preview-days" class="space-y-3"></div>
+
+                <form id="ai-refine-form" class="border-t border-[var(--border-strong)] pt-4 flex flex-col sm:flex-row gap-2">
+                    <input id="ai-refine-input" type="text" maxlength="400" class="flex-1 min-w-0 ai-text-input" placeholder="Pedir un ajuste (ej.: cambiar sentadilla por prensa, sumar un día de brazos)">
+                    <button id="btn-refine-ai-routine" type="submit" class="ai-secondary-btn px-4 py-2 rounded-lg text-xs font-semibold shrink-0 flex items-center justify-center gap-1.5 min-h-[44px]">
+                        <i data-lucide="sliders-horizontal" class="w-4 h-4"></i> Refinar
+                    </button>
+                </form>
+
+                <div class="flex flex-col sm:flex-row gap-2.5 pt-1">
+                    <button type="button" onclick="openGeneratedRoutineInBuilder()" class="ai-secondary-btn flex-1 px-4 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 min-h-[44px]">
+                        <i data-lucide="pencil-ruler" class="w-4 h-4"></i> Editar en Constructor
+                    </button>
+                    <button type="button" onclick="saveGeneratedRoutineDirect()" class="vigor-accent-btn flex-1 px-4 py-2.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 min-h-[44px]">
+                        <i data-lucide="check-circle" class="w-4 h-4"></i> Guardar y activar
+                    </button>
+                </div>
+            </div>
+        </section>
 
         <!-- NUTRITION VIEW -->
         <section id="view-nutrition" class="hidden animate-slide-up pb-8 space-y-6 shrink-0">
@@ -1673,8 +1686,7 @@
                         class="w-full bg-slate-950 border border-slate-700 rounded px-3 py-1.5 text-white font-mono focus:border-cyan-500 outline-none text-xs"
                         placeholder="AIzaSy...">
                     <p class="text-[10px] text-slate-500 mt-1.5 leading-tight">
-                        Necesaria para el generador de rutinas con IA. Obtenla gratis en 
-                        <a href="https://aistudio.google.com/" target="_blank" class="text-cyan-400 hover:underline">Google AI Studio</a>.
+                        Opcional (solo legacy). El generador de rutinas con IA ya funciona desde el servidor sin clave propia.
                     </p>
                 </div>
 
@@ -3021,6 +3033,7 @@
     <script src="duo-core.js"></script>
     <script src="catalog-core.js"></script>
     <script src="routine-builder.js"></script>
+    <script src="ai-routine-core.js"></script>
     <script src="nutrition-core.js"></script>
     <script src="barcode-scanner.js"></script>
     <script src="script.js" defer></script>
