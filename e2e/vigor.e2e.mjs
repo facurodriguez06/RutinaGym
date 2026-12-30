@@ -782,3 +782,34 @@ test("Flow 8 (Phase 7): Capacitor native routes all /api/* to __CLOUD_API_URL__ 
   expect(pageErrors).toEqual([]);
   expect(notFoundAssets).toEqual([]);
 });
+
+test("Flow 9: static privacy.html loads 200 with contact/deletion anchor, back link, dark/light mobile 390x844 zero overflow", async ({ page }) => {
+  const pageErrors = [];
+  const notFoundAssets = [];
+  page.on("pageerror", (err) => pageErrors.push(err.message));
+  page.on("response", (res) => {
+    if (res.status() === 404) {
+      notFoundAssets.push(res.url());
+    }
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const colorScheme of ["dark", "light"]) {
+    await page.emulateMedia({ colorScheme });
+    const response = await page.goto(`${baseUrl}/privacy.html`, { waitUntil: "domcontentloaded" });
+    expect(response?.status(), `${colorScheme} privacy.html status`).toBe(200);
+    await expect(page.locator("body")).toContainText("Alfa Digital");
+    await expect(page.locator("body")).toContainText("alfa.digital.arg@gmail.com");
+    await expect(page.locator("#eliminacion-de-datos")).toBeVisible();
+    await expect(page.locator('a[href="./index.html"]').first()).toBeVisible();
+
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth, `${colorScheme} privacy.html horizontal overflow`).toBeLessThanOrEqual(overflow.innerWidth + 1);
+  }
+
+  expect(pageErrors).toEqual([]);
+  expect(notFoundAssets).toEqual([]);
+});

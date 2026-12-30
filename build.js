@@ -3,6 +3,7 @@ const path = require('path');
 
 const filesToCopy = [
   'index.html',
+  'privacy.html',
   'script.js',
   'auth-core.js',
   'admin-core.js',

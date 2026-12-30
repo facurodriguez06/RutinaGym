@@ -2851,11 +2851,17 @@
                     class="w-full py-2 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text-main)] transition-colors">
                     Continuar sin cuenta (modo compatibilidad local)
                 </button>
-                <button type="button" onclick="openPrivacyPolicyModal()"
-                    class="text-xs font-medium text-[var(--accent-vigor)] hover:underline inline-flex items-center gap-1.5">
-                    <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
-                    <span>Política de Privacidad</span>
-                </button>
+                <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+                    <button type="button" onclick="openPrivacyPolicyModal()"
+                        class="text-xs font-medium text-[var(--accent-vigor)] hover:underline inline-flex items-center gap-1.5">
+                        <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+                        <span>Política de Privacidad</span>
+                    </button>
+                    <a href="./privacy.html"
+                        class="text-xs font-medium text-[var(--text-dim)] hover:text-[var(--text-main)] hover:underline">
+                        Ver página completa
+                    </a>
+                </div>
             </div>
         </div>
     </div>
@@ -3060,6 +3066,10 @@
                     </span>
                     <i data-lucide="chevron-right" class="w-4 h-4 text-[var(--text-dim)]"></i>
                 </button>
+                <a href="./privacy.html"
+                    class="block text-center text-[11px] font-medium text-[var(--text-dim)] hover:text-[var(--accent-vigor)] hover:underline">
+                    Política de Privacidad (página completa)
+                </a>
 
                 <button type="button" id="btn-account-logout" onclick="logoutAccount()"
                     class="w-full py-2.5 px-3 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] hover:border-[var(--border-hover)] text-xs font-semibold text-[var(--text-main)] flex items-center justify-center gap-2">
@@ -3208,7 +3218,7 @@
             <div class="p-5 overflow-y-auto space-y-4 text-xs text-[var(--text-secondary)] leading-relaxed">
                 <div>
                     <h4 class="text-sm font-semibold text-[var(--text-main)] mb-1">1. Uso de cámara y galería</h4>
-                    <p>VIGOR solicita acceso a la cámara (<span class="font-mono">getUserMedia</span>) o a la galería de imágenes únicamente cuando abrís el escáner nutricional para fotografiar platos, leer etiquetas o detectar códigos de barras. Las imágenes se procesan bajo demanda para estimar macronutrientes y nunca se capturan en segundo plano.</p>
+                    <p>VIGOR solicita acceso a la cámara (<span class="font-mono">getUserMedia</span>) o a la galería únicamente bajo demanda: en el escáner nutricional (platos, etiquetas y códigos de barras) o al crear una imagen de resumen de entrenamiento (procesada localmente sin subirse a servidores). Nunca se captura en segundo plano.</p>
                 </div>
                 <div>
                     <h4 class="text-sm font-semibold text-[var(--text-main)] mb-1">2. Datos de entrenamiento, hidratación y nutrición</h4>
@@ -3221,6 +3231,9 @@
                 <div>
                     <h4 class="text-sm font-semibold text-[var(--text-main)] mb-1">4. Uso privado sin terceros publicitarios</h4>
                     <p>No vendemos ni compartimos tus datos personales con redes publicitarias o terceros ajenos al funcionamiento de sincronización y análisis nutricional solicitado.</p>
+                </div>
+                <div class="pt-2 border-t border-[var(--border-strong)]">
+                    <p>Responsable: <strong>Alfa Digital</strong> (<a href="mailto:alfa.digital.arg@gmail.com" class="text-[var(--accent-vigor)] hover:underline">alfa.digital.arg@gmail.com</a>). <a href="./privacy.html#eliminacion-de-datos" class="text-[var(--accent-vigor)] font-medium hover:underline">Ver política completa y borrado manual</a>.</p>
                 </div>
             </div>
             <div class="px-5 py-3.5 border-t border-[var(--border-strong)] bg-[var(--bg-panel-alt)] flex justify-end shrink-0">

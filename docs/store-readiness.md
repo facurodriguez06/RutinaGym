@@ -13,11 +13,16 @@ Evaluación factual del estado actual del repositorio y del build Android/iOS so
 | **Nutrición e imágenes** | Fotos comprimidas (JPEG máx. 1024 px) de platos/etiquetas, notas opcionales de comida, correcciones textuales, registros diarios de calorías y macros | Análisis nutricional con IA bajo demanda e historial diario | **Cloudflare Pages** (`/api/analyze-food`) → **Google Gemini API** (server-side; fallback OpenRouter desactivado en prod) y almacenamiento de registros en **Supabase** |
 | **Códigos de barras** | Códigos EAN/UPC escaneados (8–14 dígitos) | Búsqueda de información nutricional sin cuota de IA | **Cloudflare Pages** (`/api/barcode-food`) → **Open Food Facts API** |
 | **Generación de rutinas IA** | Objetivo, nivel, días/semana, duración, equipamiento, notas opcionales (sin fotos) | Generación y refinamiento de rutinas estructuradas | **Cloudflare Pages** (`/api/routines/generate`) → **Google Gemini API** (server-side) |
-| **Ubicación aproximada (opcional)** | Coordenadas del navegador/dispositivo solo si el usuario concede permiso | Mostrar temperatura actual en el encabezado | **Open-Meteo** / fallback **wttr.in** (no se persiste en Supabase) |
+| **Ubicación aproximada (opcional)** | Coordenadas del navegador/dispositivo solo si el usuario concede permiso | Mostrar temperatura actual en el encabezado | **Open-Meteo** (no se persiste en Supabase; la antigua función `wttr.in` en `script.js` queda sombreada por la definición posterior de Open-Meteo) |
+| **Fuentes tipográficas web** | Solicitudes estándar de fuentes desde `index.html` | Renderizado tipográfico de la interfaz web principal | **Google Fonts** (`fonts.googleapis.com` / `fonts.gstatic.com`) |
 | **Almacenamiento local** | Tokens JWT de sesión, perfil en caché, estado local de rutinas/nutrición/preferencias | Sesión y operación offline | `localStorage` en dispositivo (excluido de Android Auto Backup con `android:allowBackup="false"`) |
 
 - **Sin SDKs publicitarios ni tracking entre apps.**
-- **Política de Privacidad:** existe modal interno en español dentro de la app (`#privacy-policy-modal`). Falta publicar una URL HTTPS externa en `https://vigorgym.pages.dev` con email de contacto y responsable reales.
+- **Titular / desarrollador:** `Alfa Digital` — contacto público y borrado manual: `alfa.digital.arg@gmail.com`.
+- **Política de Privacidad pública:**
+  - URL principal: `https://vigorgym.pages.dev/privacy.html` (enlazada desde `#auth-screen`, `#account-settings-modal` y `#privacy-policy-modal`).
+  - URL de eliminación de datos: `https://vigorgym.pages.dev/privacy.html#eliminacion-de-datos`.
+  - Página estática autónoma, empaquetada en `build.js` y precacheada en `sw.js` (`gym-rutina-v42`).
 
 ---
 
@@ -33,9 +38,10 @@ Evaluación factual del estado actual del repositorio y del build Android/iOS so
 - **Conteos de auditoría en solo lectura (sin PII ni modificación de filas legacy):**
   - `profiles` sin par en `auth.users`: `23` (por eso `profiles_id_auth_users_fkey` se mantiene intencionalmente `NOT VALID`).
   - Filas legacy con `auth_user_id IS NULL`: `gamification = 25`, `water_state = 25`, `routines = 2`, `training_history = 1063`, `nutrition_goals = 0`, `nutrition_meals = 3`.
+  - Cruce `auth_user_id IS NULL` contra `auth.users.id` (validando formato UUID antes del cast): **`0` coincidencias** y **`0` cuentas activas afectadas** en las 5 tablas (`gamification`: 25/0/0, `water_state`: 25/0/0, `routines`: 2/0/0, `training_history`: 1063/0/0, `nutrition_meals`: 3/0/0) tras el endurecimiento de `0b9d0e5`.
 - **Observaciones para Play Store:**
   - `profiles_id_auth_users_fkey` figura con `convalidated = false` (`NOT VALID`) para preservar las 23 filas legacy sin romper datos existentes; el borrado en cascada opera normalmente sobre cuentas válidas y el barrido explícito cubre cualquier fila legacy con `auth_user_id IS NULL`.
-  - Cuentas con `status = 'suspended'` reciben `403` si intentan auto-eliminarse desde la app; conviene ofrecer un canal de contacto en la futura URL pública de privacidad/eliminación de datos para cumplir íntegramente con la política de Google Play.
+  - Cuentas con `status = 'suspended'` reciben `403` si intentan auto-eliminarse desde la app; la sección `https://vigorgym.pages.dev/privacy.html#eliminacion-de-datos` documenta el canal manual por correo a `alfa.digital.arg@gmail.com` (**Alfa Digital**).
 
 ---
 
@@ -58,5 +64,5 @@ Evaluación factual del estado actual del repositorio y del build Android/iOS so
 ## 4. Viabilidad iOS (App Store)
 
 - **Remoto Git:** `https://github.com/facurodriguez06/RutinaGym.git` (GitHub). Es viable compilar y firmar el proyecto iOS usando un workflow manual (`workflow_dispatch`) en runner `macos-15` o directamente desde Xcode en macOS.
-- **Estado de `ios/`:** `ios/App/App/public/` sincronizado con `www/` (`gym-rutina-v41`), SPM `CapApp-SPM` en Capacitor `8.3.4`, `IPHONEOS_DEPLOYMENT_TARGET = 16.2`, `CFBundleIdentifier = com.vigor.app`.
+- **Estado de `ios/`:** `ios/App/App/public/` sincronizado con `www/` (`gym-rutina-v42`), SPM `CapApp-SPM` en Capacitor `8.3.4`, `IPHONEOS_DEPLOYMENT_TARGET = 16.2`, `CFBundleIdentifier = com.vigor.app`.
 - **Pendientes en macOS/Xcode:** configurar `DEVELOPMENT_TEAM` y certificados/perfiles de firma, subir `MARKETING_VERSION`/`CURRENT_PROJECT_VERSION` por release, y registrar formalmente `ios/App/VigorWidgets/` y `ios/App/DynamicIsland/` como targets en `project.pbxproj` si se desean Live Activities en el release inicial (hoy existen como carpetas pero solo `App` está declarado en `PBXNativeTarget`).
