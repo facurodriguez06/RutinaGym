@@ -113,4 +113,11 @@ test("Android hygiene, .gitignore, and package.json mobile scripts are configure
   const pkg = JSON.parse(readFile("package.json"));
   assert.equal(pkg.scripts["apk:build"].includes("./gradlew"), true);
   assert.equal(/\bset\s+CLOUD_API_URL=/i.test(pkg.scripts["ios:sync"]), false);
+
+  const mainActivity = readFile("android/app/src/main/java/com/vigor/app/MainActivity.java");
+  assert.match(mainActivity, /OnBackPressedCallback/);
+  assert.match(mainActivity, /__vigorHandleAndroidBack/);
+
+  const scriptJs = readFile("script.js");
+  assert.match(scriptJs, /window\.__vigorHandleAndroidBack\s*=/);
 });
