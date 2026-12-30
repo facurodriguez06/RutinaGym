@@ -224,7 +224,7 @@ export async function verifyRequestAuth(request, { env = {}, fetchImpl, requireA
             error: "Tu cuenta fue suspendida.",
           };
         }
-        if (normalizedStatus && normalizedStatus !== "active") {
+        if (normalizedStatus !== "active") {
           return {
             ok: false,
             status: 403,

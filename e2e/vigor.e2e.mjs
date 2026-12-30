@@ -102,11 +102,28 @@ function startStaticServer() {
   });
 }
 
-async function setupSeededPage(page) {
+async function setupSeededPage(page, { role = "user" } = {}) {
   const pageErrors = [];
   const consoleErrors = [];
   const notFoundAssets = [];
   const apiAuthHeaders = {};
+  const adminInvites = [
+    {
+      code: "VIGOR-INIT-0001",
+      label: "Inicial",
+      maxUses: 2,
+      usesCount: 0,
+      expiresAt: null,
+      revoked: false,
+      status: "active",
+      createdAt: "2026-12-29T10:00:00Z",
+    },
+  ];
+  const adminUsers = [
+    { id: TEST_UID, displayName: "Nico", role, status: "active", trainingMode: "solo", createdAt: "2026-12-01T10:00:00Z" },
+    { id: "22222222-2222-4222-8222-222222222222", displayName: "Lucia", role: "user", status: "active", trainingMode: "solo", createdAt: "2026-12-10T10:00:00Z" },
+    { id: "33333333-3333-4333-8333-333333333333", displayName: "Martin", role: "user", status: "pending", trainingMode: "solo", createdAt: "2026-12-20T10:00:00Z" },
+  ];
   let directGeminiCalls = 0;
 
   page.on("pageerror", (err) => pageErrors.push(err.message));
@@ -139,7 +156,7 @@ async function setupSeededPage(page) {
         json: [{
           id: TEST_UID,
           display_name: "Nico",
-          role: "user",
+          role,
           status: "active",
           training_mode: "solo",
           onboarding_completed: true,
@@ -209,6 +226,58 @@ async function setupSeededPage(page) {
       const routine = body.mode === "refine" ? REFINED_ROUTINE : GENERATED_ROUTINE;
       return route.fulfill({ json: { routine, provider: "gemini" } });
     }
+    if (url.pathname === "/api/admin/invite-codes") {
+      if (role !== "admin") {
+        return route.fulfill({ status: 403, json: { errorCode: "ADMIN_REQUIRED", error: "Se requieren permisos de administrador." } });
+      }
+      if (route.request().method() === "GET") {
+        return route.fulfill({ json: { invites: adminInvites } });
+      }
+      if (route.request().method() === "POST") {
+        const body = JSON.parse(route.request().postData() || "{}");
+        const created = {
+          code: "VIGOR-TEST-E2E1",
+          label: body.label || "",
+          maxUses: body.maxUses || 1,
+          usesCount: 0,
+          expiresAt: null,
+          revoked: false,
+          status: "active",
+          createdAt: "2026-12-30T12:00:00Z",
+        };
+        adminInvites.unshift(created);
+        return route.fulfill({ status: 201, json: { invites: [created] } });
+      }
+    }
+    if (url.pathname.startsWith("/api/admin/invite-codes/")) {
+      if (role !== "admin") {
+        return route.fulfill({ status: 403, json: { errorCode: "ADMIN_REQUIRED", error: "Forbidden" } });
+      }
+      const code = decodeURIComponent(url.pathname.split("/").at(-1) || "");
+      const body = JSON.parse(route.request().postData() || "{}");
+      const target = adminInvites.find((i) => i.code === code);
+      if (!target) return route.fulfill({ status: 404, json: { error: "Not found" } });
+      target.revoked = Boolean(body.revoked);
+      target.status = target.revoked ? "revoked" : "active";
+      return route.fulfill({ json: { invite: target } });
+    }
+    if (url.pathname === "/api/admin/users") {
+      if (role !== "admin") {
+        return route.fulfill({ status: 403, json: { errorCode: "ADMIN_REQUIRED", error: "Forbidden" } });
+      }
+      return route.fulfill({ json: { users: adminUsers } });
+    }
+    if (url.pathname.startsWith("/api/admin/users/")) {
+      if (role !== "admin") {
+        return route.fulfill({ status: 403, json: { errorCode: "ADMIN_REQUIRED", error: "Forbidden" } });
+      }
+      const uid = decodeURIComponent(url.pathname.split("/").at(-1) || "");
+      const body = JSON.parse(route.request().postData() || "{}");
+      const target = adminUsers.find((u) => u.id === uid);
+      if (!target) return route.fulfill({ status: 404, json: { error: "Not found" } });
+      target.status = body.status;
+      return route.fulfill({ json: { user: target } });
+    }
     return route.fulfill({ json: {} });
   });
 
@@ -220,7 +289,7 @@ async function setupSeededPage(page) {
     });
   });
 
-  await page.addInitScript(({ uid, token }) => {
+  await page.addInitScript(({ uid, token, role }) => {
     const expiresAt = Math.floor(Date.now() / 1000) + 3600;
     localStorage.setItem(
       "vigor_auth_session",
@@ -228,7 +297,7 @@ async function setupSeededPage(page) {
     );
     localStorage.setItem(
       "vigor_user_profile",
-      JSON.stringify({ id: uid, display_name: "Nico", role: "user", status: "active", training_mode: "solo", onboarding_completed: true, theme_mode: "dark", accent_color: "#10b981", weight_unit: "kg" }),
+      JSON.stringify({ id: uid, display_name: "Nico", role, status: "active", training_mode: "solo", onboarding_completed: true, theme_mode: "dark", accent_color: "#10b981", weight_unit: "kg" }),
     );
     localStorage.setItem(
       "vigor_duo_state",
@@ -237,7 +306,7 @@ async function setupSeededPage(page) {
     localStorage.setItem("gymTheme", "dark");
     localStorage.setItem("gymActiveUser", "facu");
     localStorage.setItem("vigor_who_trains_today", "facu");
-  }, { uid: TEST_UID, token: TEST_TOKEN });
+  }, { uid: TEST_UID, token: TEST_TOKEN, role });
 
   // Always auto-accept confirm dialogs used by save/delete flows
   page.on("dialog", (d) => d.accept());
@@ -406,6 +475,99 @@ test("Flow 3 & 5: Bearer headers across all 5 endpoints, zero direct Gemini, dar
       expect(overflow.scrollWidth, `${theme} / ${view} horizontal overflow`).toBeLessThanOrEqual(overflow.innerWidth + 1);
     }
   }
+
+  expect(diag.pageErrors).toEqual([]);
+  expect(diag.notFoundAssets).toEqual([]);
+  const unexpectedConsole = diag.consoleErrors.filter((m) => !/404 \(Not Found\)/.test(m));
+  expect(unexpectedConsole).toEqual([]);
+});
+
+test("Flow 6 (Phase 6): non-admin hides Admin Panel and redirects cleanly with zero /api/admin calls", async ({ page }) => {
+  const diag = await setupSeededPage(page, { role: "user" });
+
+  await expect(page.locator("#sidebar-admin-btn")).toBeHidden();
+  await expect(page.locator("#account-open-admin-btn")).toBeHidden();
+
+  await page.evaluate(() => window.navigateTo("admin"));
+  await expect(page.locator("#view-admin")).toBeHidden();
+  await expect(page.locator("#routine-view")).toBeVisible();
+
+  const adminCalls = Object.keys(diag.apiAuthHeaders).filter((p) => p.startsWith("/api/admin/"));
+  expect(adminCalls).toEqual([]);
+  expect(diag.pageErrors).toEqual([]);
+  expect(diag.notFoundAssets).toEqual([]);
+});
+
+test("Flow 7 (Phase 6): admin creates/copies/revokes invite code, approves/suspends user with confirmation, clears state on logout, mobile 390x844", async ({ page }) => {
+  const diag = await setupSeededPage(page, { role: "admin" });
+
+  // Mock clipboard write safely
+  await page.evaluate(() => {
+    window.__copiedText = "";
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (txt) => { window.__copiedText = txt; } },
+    });
+  });
+
+  await expect(page.locator("#sidebar-admin-btn")).toBeAttached();
+  await page.evaluate(() => window.navigateTo("admin"));
+  await expect(page.locator("#view-admin")).toBeVisible();
+  await expect(page.locator("#admin-invites-list")).toContainText("VIGOR-INIT-0001");
+
+  // Create invite code & copy it
+  await page.locator("#admin-invite-label").fill("Beta E2E");
+  await page.locator("#btn-admin-create-invites").click();
+  await expect(page.locator("#admin-created-codes-box")).toBeVisible();
+  await expect(page.locator("#admin-created-codes-list")).toContainText("VIGOR-TEST-E2E1");
+  await page.locator("#admin-created-codes-list button").first().click();
+  const copied = await page.evaluate(() => window.__copiedText);
+  expect(copied).toBe("VIGOR-TEST-E2E1");
+
+  // Revoke newly created code
+  const createdRow = page.locator("#admin-invites-list .admin-row-card", { hasText: "VIGOR-TEST-E2E1" });
+  await createdRow.getByRole("button", { name: "Revocar" }).click();
+  await expect(createdRow).toContainText("Revocado");
+
+  // Switch to accounts tab: approve pending & suspend active with explicit inline confirmation
+  await page.locator("#admin-tab-users").click();
+  await expect(page.locator("#admin-users-list")).toContainText("Martin");
+  const martinRow = page.locator("#admin-users-list .admin-row-card", { hasText: "Martin" });
+  await martinRow.getByRole("button", { name: "Aprobar" }).click();
+  await expect(martinRow).toContainText("Activa");
+
+  const luciaRow = page.locator("#admin-users-list .admin-row-card", { hasText: "Lucia" });
+  await luciaRow.getByRole("button", { name: "Suspender" }).click();
+  await expect(page.locator("#admin-user-confirm-box")).toBeVisible();
+  await page.locator("#btn-admin-confirm-suspend").click();
+  await expect(luciaRow).toContainText("Suspendida");
+
+  // Mobile 390x844 overflow check in dark & light themes
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((t) => applyUserThemePreferences({ theme_mode: t, accent_color: "#10b981" }), theme);
+    await page.waitForTimeout(80);
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth, `${theme} / admin horizontal overflow`).toBeLessThanOrEqual(overflow.innerWidth + 1);
+  }
+
+  // Verify Bearer headers across all called admin endpoints
+  for (const ep of ["/api/admin/invite-codes", "/api/admin/invite-codes/VIGOR-TEST-E2E1", "/api/admin/users", "/api/admin/users/22222222-2222-4222-8222-222222222222", "/api/admin/users/33333333-3333-4333-8333-333333333333"]) {
+    expect(diag.apiAuthHeaders[ep]).toBe(`Bearer ${TEST_TOKEN}`);
+  }
+
+  // Verify logout cleanup wipes admin caches, DOM, and hides admin controls
+  await page.evaluate(() => clearLocalAccountState());
+  const wiped = await page.evaluate(() => ({
+    invitesLen: document.getElementById("admin-invites-list")?.children.length || 0,
+    usersLen: document.getElementById("admin-users-list")?.children.length || 0,
+    sidebarHidden: document.getElementById("sidebar-admin-btn")?.classList.contains("hidden"),
+    accountHidden: document.getElementById("account-open-admin-btn")?.classList.contains("hidden"),
+    viewHidden: document.getElementById("view-admin")?.classList.contains("hidden"),
+  }));
+  expect(wiped).toEqual({ invitesLen: 0, usersLen: 0, sidebarHidden: true, accountHidden: true, viewHidden: true });
 
   expect(diag.pageErrors).toEqual([]);
   expect(diag.notFoundAssets).toEqual([]);

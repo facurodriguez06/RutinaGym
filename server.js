@@ -26,6 +26,11 @@ const apiCustomExerciseItemHandler = require("./api/exercises/custom/[id]");
 const { CUSTOM_EXERCISES_PATH } = require("./api/exercises/_custom");
 const apiGenerateRoutineHandler = require("./api/routines/generate");
 const { GENERATE_ROUTINE_PATH } = require("./api/routines/_ai");
+const apiAdminInvitesHandler = require("./api/admin/invite-codes");
+const apiAdminInviteItemHandler = require("./api/admin/invite-codes/[code]");
+const apiAdminUsersHandler = require("./api/admin/users");
+const apiAdminUserItemHandler = require("./api/admin/users/[id]");
+const { ADMIN_INVITES_PATH, ADMIN_USERS_PATH } = require("./api/admin/_admin");
 const apiAnalyzeFoodHandler = require("./api/analyze-food");
 const apiBarcodeFoodHandler = require("./api/barcode-food");
 const apiAuthRegisterInviteHandler = require("./api/auth/register-invite");
@@ -153,6 +158,24 @@ function createRequestHandler() {
 
     if (url.pathname === GENERATE_ROUTINE_PATH) {
       return apiGenerateRoutineHandler(req, res);
+    }
+
+    if (url.pathname === ADMIN_INVITES_PATH || url.pathname === `${ADMIN_INVITES_PATH}/`) {
+      return apiAdminInvitesHandler(req, res);
+    }
+
+    if (url.pathname.startsWith(`${ADMIN_INVITES_PATH}/`) &&
+        /^\/[^/]+\/?$/.test(url.pathname.slice(ADMIN_INVITES_PATH.length))) {
+      return apiAdminInviteItemHandler(req, res);
+    }
+
+    if (url.pathname === ADMIN_USERS_PATH || url.pathname === `${ADMIN_USERS_PATH}/`) {
+      return apiAdminUsersHandler(req, res);
+    }
+
+    if (url.pathname.startsWith(`${ADMIN_USERS_PATH}/`) &&
+        /^\/[^/]+\/?$/.test(url.pathname.slice(ADMIN_USERS_PATH.length))) {
+      return apiAdminUserItemHandler(req, res);
     }
 
     if (url.pathname === CUSTOM_EXERCISES_PATH || url.pathname === `${CUSTOM_EXERCISES_PATH}/`) {

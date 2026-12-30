@@ -1634,6 +1634,9 @@ function applyCloudState(state, triggerTimers = false) {
         { persist: true, customAccent: Boolean(matchedProfile.accent_color) },
       );
     }
+    if (typeof updateAdminVisibility === "function") {
+      updateAdminVisibility();
+    }
   }
 
   const visibleRoutines = Array.isArray(state.routines) ? state.routines.filter((routine) => !routine.deleted_at) : [];
@@ -2608,6 +2611,9 @@ function updateGlassNavIndicator(view) {
 })();
 
 function navigateTo(view) {
+  if (view === "admin" && !isCurrentUserAdmin()) {
+    view = "routine";
+  }
   currentView = view;
   const mainScroller = document.getElementById("main-scroll-container");
   if (mainScroller) mainScroller.scrollTop = 0;
@@ -2621,7 +2627,8 @@ function navigateTo(view) {
     "view-stats",
     "view-achievements",
     "ai-routine-view",
-    "view-nutrition"
+    "view-nutrition",
+    "view-admin"
   ];
   viewIds.forEach((id) => {
     const el = document.getElementById(id);
@@ -2647,6 +2654,13 @@ function navigateTo(view) {
     if (nutritionView) {
       nutritionView.classList.remove("hidden");
       renderNutritionView();
+    }
+  } else if (view === "admin") {
+    const adminView = document.getElementById("view-admin");
+    if (adminView) {
+      adminView.classList.remove("hidden");
+      switchAdminTab(adminActiveTab || "invites");
+      loadAdminPanelData();
     }
   } else if (view === "stats") {
     const statsView = document.getElementById("view-stats");
@@ -13684,6 +13698,16 @@ function clearLocalAccountState() {
     if (el) el.replaceChildren();
   }
 
+  if (typeof resetAdminPanelState === "function") {
+    resetAdminPanelState();
+  }
+  if (typeof updateAdminVisibility === "function") {
+    updateAdminVisibility();
+  }
+  if (typeof currentView !== "undefined" && currentView === "admin") {
+    currentView = "routine";
+  }
+
   routinesList = [];
   routineData = [];
   completedSets = {};
@@ -14083,6 +14107,12 @@ function renderAccountSettingsModal() {
 
   toggleDeleteAccountConfirmation(false);
   updateAccountThemeControlsUI();
+  if (typeof updateAdminVisibility === "function") {
+    updateAdminVisibility();
+  }
+  if (typeof currentView !== "undefined" && currentView === "admin") {
+    currentView = "routine";
+  }
   if (typeof renderAccountDuoSection === "function") {
     renderAccountDuoSection();
   }
@@ -14944,6 +14974,534 @@ async function confirmUnlinkDuo() {
   }
 }
 
+// ============================================================================
+// ADMIN PANEL (INVITE CODES & ACCOUNT STATUSES)
+// ============================================================================
+
+let adminActiveTab = "invites";
+let adminInvitesCache = [];
+let adminUsersCache = [];
+let adminLastCreatedCodes = [];
+let adminPendingSuspendUserId = null;
+
+function getAdminCoreApi() {
+  if (typeof AdminCore !== "undefined" && AdminCore) return AdminCore;
+  if (typeof window !== "undefined" && window.AdminCore) return window.AdminCore;
+  return null;
+}
+
+function getAdminApiEndpoint(subPath) {
+  const clean = String(subPath || "").replace(/^\/+/, "");
+  return getAuthApiEndpoint(`/api/admin/${clean}`);
+}
+
+function isCurrentUserAdmin() {
+  const session = getStoredAuthSession();
+  if (!session || !session.access_token || !authProfile) return false;
+  return (
+    String(authProfile.role || "").trim().toLowerCase() === "admin" &&
+    String(authProfile.status || "").trim().toLowerCase() === "active"
+  );
+}
+
+function updateAdminVisibility() {
+  const visible = isCurrentUserAdmin();
+  const sidebarBtn = document.getElementById("sidebar-admin-btn");
+  const accountBtn = document.getElementById("account-open-admin-btn");
+  const viewAdmin = document.getElementById("view-admin");
+  if (sidebarBtn) sidebarBtn.classList.toggle("hidden", !visible);
+  if (accountBtn) accountBtn.classList.toggle("hidden", !visible);
+  if (!visible && viewAdmin && !viewAdmin.classList.contains("hidden")) {
+    viewAdmin.classList.add("hidden");
+    if (typeof resetAdminPanelState === "function") resetAdminPanelState();
+    if (typeof currentView !== "undefined" && currentView === "admin") {
+      currentView = "routine";
+      const routineView = document.getElementById("routine-view");
+      if (routineView) routineView.classList.remove("hidden");
+    }
+  } else if (!visible && typeof resetAdminPanelState === "function" && (adminInvitesCache.length || adminUsersCache.length)) {
+    resetAdminPanelState();
+  }
+}
+
+function setAdminPanelError(message) {
+  const el = document.getElementById("admin-panel-error");
+  if (!el) return;
+  const text = String(message || "").trim();
+  el.textContent = text;
+  el.classList.toggle("hidden", !text);
+}
+
+function resetAdminPanelState() {
+  adminActiveTab = "invites";
+  adminInvitesCache = [];
+  adminUsersCache = [];
+  adminLastCreatedCodes = [];
+  adminPendingSuspendUserId = null;
+  setAdminPanelError("");
+  for (const id of ["admin-invites-list", "admin-users-list", "admin-created-codes-list"]) {
+    const el = document.getElementById(id);
+    if (el) el.replaceChildren();
+  }
+  const createdBox = document.getElementById("admin-created-codes-box");
+  if (createdBox) createdBox.classList.add("hidden");
+  const confirmBox = document.getElementById("admin-user-confirm-box");
+  if (confirmBox) confirmBox.classList.add("hidden");
+  const confirmText = document.getElementById("admin-user-confirm-text");
+  if (confirmText) confirmText.textContent = "";
+  for (const id of ["admin-invite-label", "admin-invite-days", "admin-invite-search", "admin-user-search"]) {
+    const el = document.getElementById(id);
+    if (el) el.value = "";
+  }
+  const countEl = document.getElementById("admin-invite-count");
+  if (countEl) countEl.value = "1";
+  const maxUsesEl = document.getElementById("admin-invite-max-uses");
+  if (maxUsesEl) maxUsesEl.value = "1";
+  const invFilter = document.getElementById("admin-invite-status-filter");
+  if (invFilter) invFilter.value = "all";
+  const userFilter = document.getElementById("admin-user-status-filter");
+  if (userFilter) userFilter.value = "all";
+}
+
+function switchAdminTab(tab) {
+  adminActiveTab = tab === "users" ? "users" : "invites";
+  const isUsers = adminActiveTab === "users";
+  const tabInvites = document.getElementById("admin-tab-invites");
+  const tabUsers = document.getElementById("admin-tab-users");
+  const secInvites = document.getElementById("admin-invites-section");
+  const secUsers = document.getElementById("admin-users-section");
+  if (tabInvites) tabInvites.classList.toggle("active", !isUsers);
+  if (tabUsers) tabUsers.classList.toggle("active", isUsers);
+  if (secInvites) secInvites.classList.toggle("hidden", isUsers);
+  if (secUsers) secUsers.classList.toggle("hidden", !isUsers);
+  cancelAdminSuspendUser();
+}
+
+async function copyAdminInviteCode(code) {
+  const value = String(code || "").trim();
+  if (!value) return;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(value);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = value;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    showToast("copy", "text-emerald-400", `Copiado: ${value}`);
+  } catch (_) {
+    showToast("alert-circle", "text-amber-400", "No se pudo copiar el código.");
+  }
+}
+
+async function copyAllAdminCreatedCodes() {
+  if (!adminLastCreatedCodes.length) return;
+  await copyAdminInviteCode(adminLastCreatedCodes.join("\n"));
+}
+
+function formatAdminShortDate(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function renderAdminCreatedCodes() {
+  const box = document.getElementById("admin-created-codes-box");
+  const list = document.getElementById("admin-created-codes-list");
+  if (!box || !list) return;
+  list.replaceChildren();
+  if (!adminLastCreatedCodes.length) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  for (const code of adminLastCreatedCodes) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel-alt)] font-mono text-xs font-semibold text-[var(--text-main)] hover:border-[var(--accent-vigor)] transition-colors";
+    btn.textContent = code;
+    btn.title = "Copiar código";
+    btn.addEventListener("click", () => copyAdminInviteCode(code));
+    list.appendChild(btn);
+  }
+}
+
+function renderAdminInvitesList() {
+  const container = document.getElementById("admin-invites-list");
+  if (!container) return;
+  container.replaceChildren();
+
+  const core = getAdminCoreApi();
+  const statusFilter = document.getElementById("admin-invite-status-filter")?.value || "all";
+  const query = document.getElementById("admin-invite-search")?.value || "";
+  const rows = core && typeof core.filterInviteCodes === "function"
+    ? core.filterInviteCodes(adminInvitesCache, { status: statusFilter, query })
+    : adminInvitesCache;
+
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "text-xs text-[var(--text-dim)] py-4 text-center";
+    empty.textContent = "Sin códigos para el filtro seleccionado.";
+    container.appendChild(empty);
+    return;
+  }
+
+  const statusLabels = {
+    active: { text: "Activo", cls: "admin-badge admin-badge-active" },
+    revoked: { text: "Revocado", cls: "admin-badge admin-badge-danger" },
+    expired: { text: "Vencido", cls: "admin-badge admin-badge-warn" },
+    exhausted: { text: "Agotado", cls: "admin-badge" },
+  };
+
+  for (const invite of rows) {
+    const card = document.createElement("div");
+    card.className = "admin-row-card";
+
+    const info = document.createElement("div");
+    info.className = "min-w-0 space-y-1 flex-1";
+
+    const top = document.createElement("div");
+    top.className = "flex flex-wrap items-center gap-2";
+
+    const codeEl = document.createElement("span");
+    codeEl.className = "font-mono text-xs font-bold text-[var(--text-main)]";
+    codeEl.textContent = invite.code;
+    top.appendChild(codeEl);
+
+    const badgeInfo = statusLabels[invite.status] || statusLabels.active;
+    const badge = document.createElement("span");
+    badge.className = badgeInfo.cls;
+    badge.textContent = badgeInfo.text;
+    top.appendChild(badge);
+    info.appendChild(top);
+
+    const meta = document.createElement("p");
+    meta.className = "text-[11px] text-[var(--text-dim)] break-words";
+    const metaParts = [`Usos: ${invite.usesCount}/${invite.maxUses}`];
+    if (invite.label) metaParts.unshift(invite.label);
+    if (invite.expiresAt) {
+      const expStr = formatAdminShortDate(invite.expiresAt);
+      if (expStr) metaParts.push(`Vence: ${expStr}`);
+    }
+    meta.textContent = metaParts.join(" · ");
+    info.appendChild(meta);
+    card.appendChild(info);
+
+    const actions = document.createElement("div");
+    actions.className = "flex items-center gap-1.5 shrink-0";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-[11px] font-semibold text-[var(--text-main)] hover:border-[var(--border-hover)]";
+    copyBtn.textContent = "Copiar";
+    copyBtn.addEventListener("click", () => copyAdminInviteCode(invite.code));
+    actions.appendChild(copyBtn);
+
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    const nextRevoked = !invite.revoked;
+    toggleBtn.className = nextRevoked
+      ? "px-2.5 py-1.5 rounded-lg border border-red-500/40 bg-red-500/10 text-[11px] font-semibold text-red-400"
+      : "px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-panel)] text-[11px] font-semibold text-[var(--accent-vigor)]";
+    toggleBtn.textContent = nextRevoked ? "Revocar" : "Reactivar";
+    toggleBtn.addEventListener("click", () => toggleAdminInviteRevoke(invite.code, nextRevoked));
+    actions.appendChild(toggleBtn);
+
+    card.appendChild(actions);
+    container.appendChild(card);
+  }
+}
+
+function renderAdminUsersList() {
+  const container = document.getElementById("admin-users-list");
+  if (!container) return;
+  container.replaceChildren();
+
+  const core = getAdminCoreApi();
+  const statusFilter = document.getElementById("admin-user-status-filter")?.value || "all";
+  const query = document.getElementById("admin-user-search")?.value || "";
+  const rows = core && typeof core.filterAdminUsers === "function"
+    ? core.filterAdminUsers(adminUsersCache, { status: statusFilter, query })
+    : adminUsersCache;
+
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "text-xs text-[var(--text-dim)] py-4 text-center";
+    empty.textContent = "Sin cuentas para el filtro seleccionado.";
+    container.appendChild(empty);
+    return;
+  }
+
+  const actorId = String(authUser?.id || authProfile?.id || "").trim().toLowerCase();
+
+  for (const user of rows) {
+    const card = document.createElement("div");
+    card.className = "admin-row-card";
+
+    const info = document.createElement("div");
+    info.className = "min-w-0 space-y-1 flex-1";
+
+    const top = document.createElement("div");
+    top.className = "flex flex-wrap items-center gap-2";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "text-xs font-bold text-[var(--text-main)] truncate";
+    nameEl.textContent = user.displayName || "Atleta";
+    top.appendChild(nameEl);
+
+    const statusBadge = document.createElement("span");
+    if (user.status === "suspended") {
+      statusBadge.className = "admin-badge admin-badge-danger";
+      statusBadge.textContent = "Suspendida";
+    } else if (user.status === "pending") {
+      statusBadge.className = "admin-badge admin-badge-warn";
+      statusBadge.textContent = "Pendiente";
+    } else {
+      statusBadge.className = "admin-badge admin-badge-active";
+      statusBadge.textContent = "Activa";
+    }
+    top.appendChild(statusBadge);
+
+    if (user.role === "admin") {
+      const roleBadge = document.createElement("span");
+      roleBadge.className = "admin-badge";
+      roleBadge.textContent = "Admin";
+      top.appendChild(roleBadge);
+    }
+    info.appendChild(top);
+
+    const meta = document.createElement("p");
+    meta.className = "text-[11px] font-mono text-[var(--text-dim)] truncate";
+    const createdStr = formatAdminShortDate(user.createdAt);
+    meta.textContent = [
+      user.id.slice(0, 8),
+      user.trainingMode === "duo" ? "Dúo" : "Solo",
+      createdStr ? `Alta: ${createdStr}` : "",
+    ].filter(Boolean).join(" · ");
+    info.appendChild(meta);
+    card.appendChild(info);
+
+    const actions = document.createElement("div");
+    actions.className = "flex items-center gap-1.5 shrink-0";
+    const isSelf = actorId && actorId === String(user.id || "").toLowerCase();
+    const isProtectedAdmin = user.role === "admin";
+
+    if (isSelf) {
+      const selfTag = document.createElement("span");
+      selfTag.className = "text-[11px] font-mono text-[var(--text-dim)]";
+      selfTag.textContent = "Tu cuenta";
+      actions.appendChild(selfTag);
+    } else if (user.status === "pending" || user.status === "suspended") {
+      const approveBtn = document.createElement("button");
+      approveBtn.type = "button";
+      approveBtn.className = "px-2.5 py-1.5 rounded-lg border border-[var(--accent-vigor)] bg-[var(--bg-panel)] text-[11px] font-semibold text-[var(--accent-vigor)]";
+      approveBtn.textContent = user.status === "pending" ? "Aprobar" : "Reactivar";
+      approveBtn.addEventListener("click", () => updateAdminUserStatus(user.id, "active"));
+      actions.appendChild(approveBtn);
+    } else if (!isProtectedAdmin) {
+      const suspendBtn = document.createElement("button");
+      suspendBtn.type = "button";
+      suspendBtn.className = "px-2.5 py-1.5 rounded-lg border border-red-500/40 bg-red-500/10 text-[11px] font-semibold text-red-400";
+      suspendBtn.textContent = "Suspender";
+      suspendBtn.addEventListener("click", () => requestAdminSuspendUser(user.id, user.displayName));
+      actions.appendChild(suspendBtn);
+    }
+
+    card.appendChild(actions);
+    container.appendChild(card);
+  }
+}
+
+async function loadAdminPanelData() {
+  if (!isCurrentUserAdmin()) {
+    updateAdminVisibility();
+    return;
+  }
+  const invitesEndpoint = getAdminApiEndpoint("invite-codes");
+  const usersEndpoint = getAdminApiEndpoint("users");
+  if (!invitesEndpoint || !usersEndpoint) {
+    setAdminPanelError("Falta configurar la URL del servidor para el Panel Admin.");
+    return;
+  }
+
+  const refreshBtn = document.getElementById("btn-admin-refresh");
+  if (refreshBtn) refreshBtn.disabled = true;
+  setAdminPanelError("");
+  try {
+    const headers = { ...getApiAuthHeaders() };
+    const [invRes, usrRes] = await Promise.all([
+      fetch(invitesEndpoint, { method: "GET", headers }),
+      fetch(usersEndpoint, { method: "GET", headers }),
+    ]);
+    const invData = await invRes.json().catch(() => ({}));
+    const usrData = await usrRes.json().catch(() => ({}));
+    if (!invRes.ok) {
+      setAdminPanelError(invData?.error || `No se pudieron cargar los códigos (HTTP ${invRes.status}).`);
+      return;
+    }
+    if (!usrRes.ok) {
+      setAdminPanelError(usrData?.error || `No se pudieron cargar las cuentas (HTTP ${usrRes.status}).`);
+      return;
+    }
+    adminInvitesCache = Array.isArray(invData.invites) ? invData.invites : [];
+    adminUsersCache = Array.isArray(usrData.users) ? usrData.users : [];
+    renderAdminInvitesList();
+    renderAdminUsersList();
+  } catch (err) {
+    setAdminPanelError(err?.message || "Error al cargar el Panel Admin.");
+  } finally {
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
+async function submitCreateAdminInvites(event) {
+  if (event && typeof event.preventDefault === "function") event.preventDefault();
+  if (!isCurrentUserAdmin()) return;
+
+  const endpoint = getAdminApiEndpoint("invite-codes");
+  if (!endpoint) {
+    setAdminPanelError("Falta configurar la URL del servidor.");
+    return;
+  }
+
+  const label = String(document.getElementById("admin-invite-label")?.value || "").trim();
+  const count = Number(document.getElementById("admin-invite-count")?.value || 1);
+  const maxUses = Number(document.getElementById("admin-invite-max-uses")?.value || 1);
+  const daysRaw = String(document.getElementById("admin-invite-days")?.value || "").trim();
+  const payload = { count, label, maxUses };
+  if (daysRaw) payload.expiresInDays = Number(daysRaw);
+
+  const btn = document.getElementById("btn-admin-create-invites");
+  if (btn) btn.disabled = true;
+  setAdminPanelError("");
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...getApiAuthHeaders(),
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setAdminPanelError(data?.error || `No se pudieron crear los códigos (HTTP ${res.status}).`);
+      return;
+    }
+    const created = Array.isArray(data.invites) ? data.invites : [];
+    adminLastCreatedCodes = created.map((i) => i.code);
+    adminInvitesCache = [...created, ...adminInvitesCache.filter((old) => !adminLastCreatedCodes.includes(old.code))];
+    renderAdminCreatedCodes();
+    renderAdminInvitesList();
+    showToast("check-circle-2", "text-emerald-400", `${created.length} código(s) creado(s)`);
+  } catch (err) {
+    setAdminPanelError(err?.message || "Error al crear códigos.");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function toggleAdminInviteRevoke(code, nextRevoked) {
+  if (!isCurrentUserAdmin()) return;
+  const endpoint = getAdminApiEndpoint(`invite-codes/${encodeURIComponent(code)}`);
+  if (!endpoint) return;
+  setAdminPanelError("");
+  try {
+    const res = await fetch(endpoint, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        ...getApiAuthHeaders(),
+      },
+      body: JSON.stringify({ revoked: Boolean(nextRevoked) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setAdminPanelError(data?.error || `No se pudo actualizar el código (HTTP ${res.status}).`);
+      return;
+    }
+    if (data.invite) {
+      adminInvitesCache = adminInvitesCache.map((item) => (item.code === data.invite.code ? data.invite : item));
+      renderAdminInvitesList();
+      showToast("check-circle-2", "text-emerald-400", data.invite.revoked ? "Código revocado" : "Código reactivado");
+    }
+  } catch (err) {
+    setAdminPanelError(err?.message || "Error al actualizar código.");
+  }
+}
+
+function requestAdminSuspendUser(userId, displayName) {
+  adminPendingSuspendUserId = userId;
+  const box = document.getElementById("admin-user-confirm-box");
+  const text = document.getElementById("admin-user-confirm-text");
+  if (text) {
+    text.textContent = `¿Confirmás suspender la cuenta "${displayName || "Atleta"}"? No podrá acceder a la app hasta que la reactives.`;
+  }
+  if (box) box.classList.remove("hidden");
+}
+
+function cancelAdminSuspendUser() {
+  adminPendingSuspendUserId = null;
+  const box = document.getElementById("admin-user-confirm-box");
+  if (box) box.classList.add("hidden");
+}
+
+async function confirmAdminSuspendUser() {
+  const userId = adminPendingSuspendUserId;
+  if (!userId) return;
+  cancelAdminSuspendUser();
+  await updateAdminUserStatus(userId, "suspended");
+}
+
+async function updateAdminUserStatus(userId, nextStatus) {
+  if (!isCurrentUserAdmin()) return;
+  const endpoint = getAdminApiEndpoint(`users/${encodeURIComponent(userId)}`);
+  if (!endpoint) return;
+  setAdminPanelError("");
+  try {
+    const res = await fetch(endpoint, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        ...getApiAuthHeaders(),
+      },
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setAdminPanelError(data?.error || `No se pudo actualizar la cuenta (HTTP ${res.status}).`);
+      return;
+    }
+    if (data.user) {
+      adminUsersCache = adminUsersCache.map((u) => (u.id === data.user.id ? data.user : u));
+      renderAdminUsersList();
+      showToast("check-circle-2", "text-emerald-400", data.user.status === "suspended" ? "Cuenta suspendida" : "Cuenta activada");
+    }
+  } catch (err) {
+    setAdminPanelError(err?.message || "Error al actualizar estado de cuenta.");
+  }
+}
+
+window.isCurrentUserAdmin = isCurrentUserAdmin;
+window.updateAdminVisibility = updateAdminVisibility;
+window.resetAdminPanelState = resetAdminPanelState;
+window.switchAdminTab = switchAdminTab;
+window.loadAdminPanelData = loadAdminPanelData;
+window.submitCreateAdminInvites = submitCreateAdminInvites;
+window.toggleAdminInviteRevoke = toggleAdminInviteRevoke;
+window.copyAdminInviteCode = copyAdminInviteCode;
+window.copyAllAdminCreatedCodes = copyAllAdminCreatedCodes;
+window.requestAdminSuspendUser = requestAdminSuspendUser;
+window.cancelAdminSuspendUser = cancelAdminSuspendUser;
+window.confirmAdminSuspendUser = confirmAdminSuspendUser;
+window.updateAdminUserStatus = updateAdminUserStatus;
+
 window.openAuthScreen = openAuthScreen;
 window.closeAuthScreen = closeAuthScreen;
 window.switchAuthTab = switchAuthTab;
@@ -15000,6 +15558,7 @@ onReady(() => {
   }
   renderAccountAccentSwatches();
   applyDuoModeVisibility();
+  updateAdminVisibility();
   renderAccountSettingsModal();
   if (authSession && authSession.access_token) {
     refreshDuoStatus().catch(() => null);
