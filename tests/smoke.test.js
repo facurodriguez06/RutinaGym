@@ -49,7 +49,7 @@ test("auth-core.js, duo-core.js, nutrition-core.js, and barcode-scanner.js are c
   assert.match(buildJs, /__AUTH_REQUIRED__/);
 
   const swJs = readFile("sw.js");
-  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v36["']/);
+  assert.match(swJs, /CACHE_NAME\s*=\s*["']gym-rutina-v37["']/);
   assert.match(swJs, /['"]\.\/auth-core\.js['"]/);
   assert.match(swJs, /['"]\.\/duo-core\.js['"]/);
   assert.match(swJs, /['"]\.\/ai-routine-core\.js['"]/);
@@ -425,4 +425,25 @@ test("ai-routine view uses Flat Precision UI, server endpoint, builder draft hoo
   assert.match(sql, /status\s*=\s*'active'/);
   assert.match(sql, /ERRCODE\s*=\s*'VAI01'/);
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.enforce_ai_routine_rate_limit\(\) FROM PUBLIC, anon, authenticated/);
+});
+
+test("post-phase-4 hardening migration fixes advisors and removes legacy Gemini key input", () => {
+  const indexHtml = readFile("index.html");
+  const scriptJs = readFile("script.js");
+  const sql = readFile("supabase/migrations/20261231_hardening_post_fase4.sql");
+
+  assert.equal(/profile-gemini-key/.test(indexHtml), false, "index.html must not render legacy #profile-gemini-key input");
+  assert.equal(/profile-gemini-key|gymGeminiApiKey/.test(scriptJs), false, "script.js must not read/write dead gymGeminiApiKey");
+
+  assert.match(sql, /ALTER FUNCTION public\.set_updated_at\(\) SET search_path = ''/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.protect_profile_privileged_columns\(\) FROM PUBLIC, anon, authenticated/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.sync_auth_user_id_from_user_id\(\) FROM PUBLIC, anon, authenticated/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.enforce_single_active_duo_link\(\) FROM PUBLIC, anon, authenticated/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.is_admin\(\) FROM PUBLIC, anon/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.is_admin\(\) TO authenticated/);
+  assert.match(sql, /\(select auth\.uid\(\)\)/);
+  assert.match(sql, /idx_routine_days_routine_id/);
+  assert.match(sql, /idx_routine_exercises_routine_day_id/);
+  assert.match(sql, /idx_duo_invites_used_by/);
+  assert.match(sql, /idx_invite_codes_created_by/);
 });
