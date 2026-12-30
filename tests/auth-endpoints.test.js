@@ -527,7 +527,23 @@ test('functions/api/auth/register-invite.js (ESM) ignores legacyClaimKey, uses e
 // 3. DELETE /api/auth/account (CJS & ESM)
 // ============================================================================
 
-test('DELETE /api/auth/account enforces JWT auth and deletes Supabase auth user', async () => {
+const DUAL_COLUMN_TABLES = [
+  'routines',
+  'training_history',
+  'gamification',
+  'water_state',
+  'nutrition_goals',
+  'nutrition_meals',
+];
+
+function isOrphanPreDelete(url, userId) {
+  const encoded = encodeURIComponent(userId);
+  return DUAL_COLUMN_TABLES.some(
+    (table) => url.includes(`/rest/v1/${table}?or=(auth_user_id.eq.${encoded},user_id.eq.${encoded})`),
+  );
+}
+
+test('DELETE /api/auth/account enforces JWT auth, sweeps dual-column tables, and deletes Supabase auth user', async () => {
   const { createAccountHandler } = require('../api/auth/account');
 
   // Unauthenticated -> 401 even when AUTH_REQUIRED=false
@@ -540,14 +556,17 @@ test('DELETE /api/auth/account enforces JWT auth and deletes Supabase auth user'
   assert.equal(unauthRes.statusCode, 401);
   assert.equal(unauthRes.json().errorCode, 'AUTH_REQUIRED');
 
-  // Authenticated -> deletes auth user and returns 200
+  // Authenticated -> sweeps all 6 dual-column tables (including legacy auth_user_id=NULL via user_id) BEFORE auth delete
   const calls = [];
   const okHandler = createAccountHandler({
     env: SUPABASE_ENV,
     fetchImpl: async (url, opts) => {
-      calls.push({ url, method: opts?.method });
+      calls.push({ url, method: opts?.method, headers: opts?.headers || {} });
       if (url.includes('/auth/v1/user')) return jsonFetchRes(200, { id: USER_A, email: 'a@test.com' });
       if (url.includes('/rest/v1/profiles')) return jsonFetchRes(200, [{ id: USER_A, status: 'active' }]);
+      if (opts?.method === 'DELETE' && isOrphanPreDelete(url, USER_A)) {
+        return new Response(null, { status: 204 });
+      }
       if (url.includes(`/auth/v1/admin/users/${USER_A}`) && opts?.method === 'DELETE') {
         return jsonFetchRes(200, {});
       }
@@ -563,15 +582,64 @@ test('DELETE /api/auth/account enforces JWT auth and deletes Supabase auth user'
   assert.equal(okRes.statusCode, 200);
   assert.equal(okRes.getHeader('access-control-allow-origin'), 'capacitor://localhost');
   assert.deepEqual(okRes.json(), { ok: true, deletedUserId: USER_A });
-  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith(`/auth/v1/admin/users/${USER_A}`)));
+
+  const authDeleteIdx = calls.findIndex((c) => c.method === 'DELETE' && c.url.endsWith(`/auth/v1/admin/users/${USER_A}`));
+  assert.ok(authDeleteIdx > 0, 'auth user delete must happen after pre-delete sweep');
+  for (const table of DUAL_COLUMN_TABLES) {
+    const idx = calls.findIndex(
+      (c) =>
+        c.method === 'DELETE' &&
+        c.url.includes(`/rest/v1/${table}?or=(auth_user_id.eq.${USER_A},user_id.eq.${USER_A})`),
+    );
+    assert.ok(idx >= 0 && idx < authDeleteIdx, `${table} must be swept before deleting auth user`);
+    assert.equal(calls[idx].headers.Prefer, 'return=minimal');
+  }
 });
 
-test('functions/api/auth/account.js (ESM) enforces JWT auth and deletes Supabase user', async () => {
+test('DELETE /api/auth/account aborts with 502 if a dual-column pre-delete fails', async () => {
+  const { createAccountHandler } = require('../api/auth/account');
+  let authDeleteCalled = false;
+
+  const handler = createAccountHandler({
+    env: SUPABASE_ENV,
+    fetchImpl: async (url, opts) => {
+      if (url.includes('/auth/v1/user')) return jsonFetchRes(200, { id: USER_A, email: 'a@test.com' });
+      if (url.includes('/rest/v1/profiles')) return jsonFetchRes(200, [{ id: USER_A, status: 'active' }]);
+      if (opts?.method === 'DELETE' && url.includes('/rest/v1/gamification?')) {
+        return jsonFetchRes(500, { message: 'boom' });
+      }
+      if (opts?.method === 'DELETE' && isOrphanPreDelete(url, USER_A)) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes(`/auth/v1/admin/users/${USER_A}`) && opts?.method === 'DELETE') {
+        authDeleteCalled = true;
+        return jsonFetchRes(200, {});
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  });
+
+  const res = createMockRes();
+  await handler(createMockReq({
+    method: 'DELETE',
+    headers: { authorization: 'Bearer valid-jwt' },
+  }), res);
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.json().errorCode, 'ACCOUNT_DELETE_FAILED');
+  assert.equal(authDeleteCalled, false, 'must NOT delete auth user when pre-delete fails');
+});
+
+test('functions/api/auth/account.js (ESM) enforces JWT auth, sweeps dual-column tables, and deletes Supabase user', async () => {
   const mod = await import('../functions/api/auth/account.js');
+  const calls = [];
   const handler = mod.createPagesAccountHandler({
     fetchImpl: async (url, opts) => {
+      calls.push({ url, method: opts?.method, headers: opts?.headers || {} });
       if (url.includes('/auth/v1/user')) return jsonFetchRes(200, { id: USER_B, email: 'b@test.com' });
       if (url.includes('/rest/v1/profiles')) return jsonFetchRes(200, [{ id: USER_B, status: 'active' }]);
+      if (opts?.method === 'DELETE' && isOrphanPreDelete(url, USER_B)) {
+        return new Response(null, { status: 204 });
+      }
       if (url.includes(`/auth/v1/admin/users/${USER_B}`) && opts?.method === 'DELETE') {
         return jsonFetchRes(200, {});
       }
@@ -589,6 +657,60 @@ test('functions/api/auth/account.js (ESM) enforces JWT auth and deletes Supabase
   assert.equal(okRes.status, 200);
   assert.equal(okRes.headers.get('Access-Control-Allow-Origin'), 'http://localhost');
   assert.deepEqual(await okRes.json(), { ok: true, deletedUserId: USER_B });
+
+  const authDeleteIdx = calls.findIndex((c) => c.method === 'DELETE' && c.url.endsWith(`/auth/v1/admin/users/${USER_B}`));
+  assert.ok(authDeleteIdx > 0);
+  for (const table of DUAL_COLUMN_TABLES) {
+    const idx = calls.findIndex(
+      (c) =>
+        c.method === 'DELETE' &&
+        c.url.includes(`/rest/v1/${table}?or=(auth_user_id.eq.${USER_B},user_id.eq.${USER_B})`),
+    );
+    assert.ok(idx >= 0 && idx < authDeleteIdx, `${table} must be swept before deleting auth user`);
+  }
+
+  // Pre-delete error -> 502 without calling auth delete
+  let esmAuthDeleteCalled = false;
+  const failHandler = mod.createPagesAccountHandler({
+    fetchImpl: async (url, opts) => {
+      if (url.includes('/auth/v1/user')) return jsonFetchRes(200, { id: USER_B, email: 'b@test.com' });
+      if (url.includes('/rest/v1/profiles')) return jsonFetchRes(200, [{ id: USER_B, status: 'active' }]);
+      if (opts?.method === 'DELETE' && url.includes('/rest/v1/water_state?')) {
+        throw new Error('network error');
+      }
+      if (opts?.method === 'DELETE' && isOrphanPreDelete(url, USER_B)) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes(`/auth/v1/admin/users/${USER_B}`) && opts?.method === 'DELETE') {
+        esmAuthDeleteCalled = true;
+        return jsonFetchRes(200, {});
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    },
+  });
+  const failRes = await failHandler(new Request('https://vigorgym.pages.dev/api/auth/account', {
+    method: 'DELETE',
+    headers: { Authorization: 'Bearer valid-jwt' },
+  }), SUPABASE_ENV);
+  assert.equal(failRes.status, 502);
+  assert.equal((await failRes.json()).errorCode, 'ACCOUNT_DELETE_FAILED');
+  assert.equal(esmAuthDeleteCalled, false);
+});
+
+test('migration 20261231_1_fix_account_delete_orphans.sql locks trigger and RLS without validating legacy FK', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const sql = fs.readFileSync(
+    path.join(__dirname, '..', 'supabase', 'migrations', '20261231_1_fix_account_delete_orphans.sql'),
+    'utf8',
+  );
+  assert.match(sql, /SET search_path = ''/);
+  assert.match(sql, /ERRCODE = '42501'/);
+  assert.match(sql, /REVOKE ALL ON FUNCTION public\.sync_auth_user_id_from_user_id\(\) FROM PUBLIC, anon, authenticated;/);
+  assert.match(sql, /\(select auth\.uid\(\)\)/);
+  assert.match(sql, /AND \(auth_user_id = \(select auth\.uid\(\)\)\)/);
+  assert.doesNotMatch(sql, /\(auth_user_id IS NULL\)/);
+  assert.doesNotMatch(sql, /ALTER\s+TABLE\s+public\.profiles\s+VALIDATE\s+CONSTRAINT/i);
 });
 
 // ============================================================================
