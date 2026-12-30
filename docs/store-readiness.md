@@ -23,12 +23,18 @@ Evaluación factual del estado actual del repositorio y del build Android/iOS so
 
 ## 2. Verificación de borrado real de cuenta
 
-- **Flujo implementado:** botón **Eliminar mi cuenta y datos** en **Mi cuenta y tema** → `DELETE /api/auth/account` (`api/auth/account.js` y `functions/api/auth/account.js`) → `DELETE /auth/v1/admin/users/:id` con `SUPABASE_SERVICE_ROLE_KEY` en servidor → `clearLocalAccountState()` y limpieza de cachés del navegador/WebView.
+- **Flujo implementado:** botón **Eliminar mi cuenta y datos** en **Mi cuenta y tema** → `DELETE /api/auth/account` (`api/auth/account.js` y `functions/api/auth/account.js`) → barrido explícito por `or=(auth_user_id.eq.<uid>,user_id.eq.<uid>)` en las 6 tablas de doble columna (`routines`, `training_history`, `gamification`, `water_state`, `nutrition_goals`, `nutrition_meals`) con `SUPABASE_SERVICE_ROLE_KEY` (si falla algún pre-borrado —error de red o estado distinto de `2xx`/`404`— devuelve `502` sin eliminar `auth.users`) → `DELETE /auth/v1/admin/users/:id` → `clearLocalAccountState()` y limpieza de cachés del navegador/WebView.
+- **Protección anti-huérfanos por JWT zombi (`20261231_1_fix_account_delete_orphans.sql`):**
+  - Causa raíz detectada tras Fase 8: un JWT todavía vigente tras eliminar un usuario de `auth.users` podía escribir en PostgREST; `public.sync_auth_user_id_from_user_id()` dejaba `NEW.auth_user_id := NULL` en silencio y las políticas `*_insert_own` / `*_update_own` permitían `auth_user_id IS NULL`, generando filas huérfanas que escapaban de `ON DELETE CASCADE`.
+  - Corrección aplicada en doble capa: el trigger (`SET search_path = ''`, `EXECUTE` revocado a `PUBLIC, anon, authenticated`) ahora rechaza con `ERRCODE 42501` cualquier escritura autenticada cuyo usuario ya no exista en `auth.users`, y las 12 políticas `*_insert_own` / `*_update_own` exigen `auth_user_id = (select auth.uid())`.
 - **Cascada en Postgres (`gyocrhodtttlmgkszpeh`, verificada vía `pg_constraint`):**
   - `ON DELETE CASCADE` (`c`) en: `profiles`, `routines`, `training_history`, `gamification`, `water_state`, `nutrition_goals`, `nutrition_meals`, `custom_exercises`, `ai_routine_generations`, `duo_links` (`user_a`, `user_b`), `duo_invites` (`creator_user_id`), y tablas `auth.*` (`identities`, `sessions`, `mfa_*`, `oauth_*`, `one_time_tokens`, `webauthn_*`).
   - `ON DELETE SET NULL` (`n`) en: `duo_invites.used_by`, `invite_codes.created_by`, `auth.scim_users.user_id`.
+- **Conteos de auditoría en solo lectura (sin PII ni modificación de filas legacy):**
+  - `profiles` sin par en `auth.users`: `23` (por eso `profiles_id_auth_users_fkey` se mantiene intencionalmente `NOT VALID`).
+  - Filas legacy con `auth_user_id IS NULL`: `gamification = 25`, `water_state = 25`, `routines = 2`, `training_history = 1063`, `nutrition_goals = 0`, `nutrition_meals = 3`.
 - **Observaciones para Play Store:**
-  - `profiles_id_auth_users_fkey` figura con `convalidated = false` (`NOT VALID`), aunque el trigger de borrado en cascada opera normalmente sobre filas válidas.
+  - `profiles_id_auth_users_fkey` figura con `convalidated = false` (`NOT VALID`) para preservar las 23 filas legacy sin romper datos existentes; el borrado en cascada opera normalmente sobre cuentas válidas y el barrido explícito cubre cualquier fila legacy con `auth_user_id IS NULL`.
   - Cuentas con `status = 'suspended'` reciben `403` si intentan auto-eliminarse desde la app; conviene ofrecer un canal de contacto en la futura URL pública de privacidad/eliminación de datos para cumplir íntegramente con la política de Google Play.
 
 ---
@@ -41,7 +47,7 @@ Evaluación factual del estado actual del repositorio y del build Android/iOS so
 - **Seguridad y permisos (`AndroidManifest.xml`):** `android:allowBackup="false"`, `android.hardware.camera` con `android:required="false"`, `READ_EXTERNAL_STORAGE` y `WRITE_EXTERNAL_STORAGE` acotados a `android:maxSdkVersion="32"`. Permiso de cámara en `script.js` muestra fallback claro a galería si `getUserMedia` es denegado o no está disponible.
 - **Runtime API 36 (emulador headless `vigor_test_36`):**
   - Arranque en frío OK (`~1.25s`), `0` `FATAL EXCEPTION`, `0` errores CORS/JS/SW, `navigator.serviceWorker.getRegistrations()` vacío (`0`).
-  - `SystemBars` de Capacitor 8 ubica `#main-header` y `#mobile-glass-nav` sin superposición respecto de status bar ni barra de navegación de 3 botones; sin overflow horizontal (`412/412`).
+  - `SystemBars` de Capacitor 8 ubica `#main-header` y `#mobile-glass-nav` sin superposición respecto de status bar ni barra de navegación de 3 botones; sin overflow horizontal (`412/412`). Se mantiene en `STYLE_DEFAULT` para garantizar contraste de iconos cuando el sistema operativo está en modo claro (`SystemBars.java` deriva el fondo de `android.R.attr.windowBackground`).
   - APIs reales desde WebView (`https://localhost` → `https://vigorgym.pages.dev`): `GET /api/state` → `200`, `GET /api/exercises/custom` → `200`.
   - Botón físico Back de Android manejado vía `OnBackPressedCallback` en `MainActivity.java` + `window.__vigorHandleAndroidBack()` (cierra `<dialog>`, `#sidebar`, modales superiores, minimiza timer y vuelve de vistas secundarias a `routine` antes de salir).
 - **R8 / ProGuard:** actualmente `minifyEnabled false` en `android/app/build.gradle` y `proguard-rules.pro` solo tiene comentarios base. Si se activa `minifyEnabled true` en release, agregar reglas `-keep` para `@JavascriptInterface` de Capacitor y probar el `.aab` firmado antes de subir a Play Console.

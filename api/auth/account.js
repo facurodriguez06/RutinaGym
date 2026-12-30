@@ -3,6 +3,14 @@
 const { resolveCorsHeaders, sendJson, verifyRequestAuth } = require("../_auth");
 
 const CORS_METHODS = "DELETE, OPTIONS";
+const DUAL_COLUMN_USER_TABLES = [
+  "routines",
+  "training_history",
+  "gamification",
+  "water_state",
+  "nutrition_goals",
+  "nutrition_meals",
+];
 
 function createAccountHandler({ fetchImpl, env, authImpl } = {}) {
   return async function accountHandler(req, res) {
@@ -41,9 +49,43 @@ function createAccountHandler({ fetchImpl, env, authImpl } = {}) {
     }
 
     const userId = String(auth.user.id);
+    const encodedUserId = encodeURIComponent(userId);
+    const orphanFilter = `or=(auth_user_id.eq.${encodedUserId},user_id.eq.${encodedUserId})`;
+    for (const table of DUAL_COLUMN_USER_TABLES) {
+      let tableDeleteRes;
+      try {
+        tableDeleteRes = await resolvedFetch(`${supabaseUrl}/rest/v1/${table}?${orphanFilter}`, {
+          method: "DELETE",
+          headers: {
+            apikey: serviceKey,
+            Authorization: `Bearer ${serviceKey}`,
+            Prefer: "return=minimal",
+          },
+        });
+      } catch (_) {
+        return sendJson(
+          res,
+          502,
+          { errorCode: "ACCOUNT_DELETE_FAILED", error: "No se pudo eliminar la cuenta." },
+          req,
+          CORS_METHODS,
+        );
+      }
+
+      if (!tableDeleteRes || (!tableDeleteRes.ok && tableDeleteRes.status !== 404)) {
+        return sendJson(
+          res,
+          502,
+          { errorCode: "ACCOUNT_DELETE_FAILED", error: "No se pudo eliminar la cuenta." },
+          req,
+          CORS_METHODS,
+        );
+      }
+    }
+
     let deleteRes;
     try {
-      deleteRes = await resolvedFetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+      deleteRes = await resolvedFetch(`${supabaseUrl}/auth/v1/admin/users/${encodedUserId}`, {
         method: "DELETE",
         headers: {
           apikey: serviceKey,
